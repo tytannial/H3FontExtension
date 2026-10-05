@@ -34,16 +34,29 @@ namespace H3FontExtension
         ::memset(gDBCSWideTable, 0, sizeof(gDBCSWideTable));
         ::memset(gEncodableTable, 0, sizeof(gEncodableTable));
 
-        // ---------- 首字节判定表：优先取系统代码页信息，失败回退 GBK 范围 ----------
+        // ---------- 首字节判定表：优先取系统代码页信息，失败回退系统 ANSI，最终回退 GBK 范围 ----------
         if (codePage == 0)
             codePage = ::GetACP();
 
         CPINFO cpInfo = {};
         if (!::GetCPInfo(codePage, &cpInfo))
         {
-            codePage = 936;
-            for (int c = DBCS_SECTION; c <= 0xFE; ++c)
-                gLeadByteTable[c] = 1;
+            // 配置的代码页不可用：回退当前系统 ANSI 字符集
+            const UINT acp = ::GetACP();
+            if (acp != codePage && ::GetCPInfo(acp, &cpInfo))
+            {
+                logInfo("代码页 %u 不可用，回退系统 ANSI 代码页 %u",
+                    static_cast<unsigned>(codePage), static_cast<unsigned>(acp));
+                codePage = acp;
+            }
+            else
+            {
+                logInfo("代码页 %u 与系统 ANSI 均不可用，回退 GBK 判定范围",
+                    static_cast<unsigned>(codePage));
+                codePage = 936;
+                for (int c = DBCS_SECTION; c <= 0xFE; ++c)
+                    gLeadByteTable[c] = 1;
+            }
         }
         else
         {

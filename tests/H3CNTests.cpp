@@ -214,6 +214,10 @@ namespace
         extFont::InitEncodingTables(0);
         CHECK(gCodePage == ::GetACP());
 
+        // 无效代码页：同样回退系统 ANSI 代码页（GetACP）
+        extFont::InitEncodingTables(99999);
+        CHECK(gCodePage == ::GetACP());
+
         // 恢复默认 GBK，避免影响后续用例
         extFont::InitEncodingTables(936);
     }

@@ -504,13 +504,10 @@ namespace H3FontExtension
             gDebugLog = config["General"]["DebugLog"].value_or(false);
 
             // 字符集代码页：[General].CodePage
-            //   0 = 使用操作系统 ANSI 代码页（GetACP）
-            //   936=GBK / 950=Big5 / 949=EUC-KR / 932=Shift-JIS；其他负值回退 936
+            //   0 或无效值 = 使用操作系统 ANSI 代码页（GetACP）
+            //   936=GBK / 950=Big5 / 949=EUC-KR / 932=Shift-JIS
             const int codePage = config["General"]["CodePage"].value_or(936);
-            if (codePage == 0)
-                gCodePage = ::GetACP();
-            else
-                gCodePage = (codePage > 0) ? static_cast<uint32_t>(codePage) : 936;
+            gCodePage = (codePage > 0) ? static_cast<uint32_t>(codePage) : ::GetACP();
 
             gTextColorMap.clear();
             if (gTextColorEnabled)
