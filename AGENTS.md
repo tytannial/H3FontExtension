@@ -34,14 +34,16 @@ cmake --preset vs2026-x86-local    && cmake --build --preset release-local
 ## 结构
 
 - `dllmain.cpp`：BinkW32 代理入口 + 版本识别；`hook/binkw32hack.h`：导出转发 stub
-- `H3FontExtension.cpp`：全局状态、字体加载/DDraw 生命周期 Hook、`init()` 注册全部 Hook、运行环境判定与 ERA 共存（模块检测、wogcn 宽度恢复、Hook 覆盖检测）；`H3FontExtensionInternal.h`：跨 TU 共享声明
-- `textLayout.cpp`：颜色码解析、拆行、布局/测量缓存与全部宽度/行数 Hook；`textLayoutCore.h`：与游戏解耦的布局核心模板（注入测宽/颜色/图片实现，供测试复用），含 EML 颜色/text 标签/内嵌 DEF 图片/align 解析；`textRender.cpp`：16/32 位像素混合、字形绘制、`DrawBoundedString` Hook
-- `extFont.*`：多代码页（默认 936/GBK，预置 950/Big5、949/EUC-KR、932/Shift-JIS）DBCS 首字节/转换/可表示字符查表、字形/宽度/阴影掩膜缓存、1MB 分片字形池
+- `H3FontExtension.cpp`：全局状态、字体加载/DDraw 生命周期 Hook、`init()`（apply 配置 + 注册 Hook）；`H3FontExtensionInternal.h`：跨 TU 共享声明
+- `config.*`：H3CN.toml 解析（`pluginConfig`/`loadPluginConfig`），与游戏解耦、可测试；`emlParser.h`：EML 颜色/`{~text}`/内嵌 DEF 图片标签纯解析（无游戏依赖）
+- `eraCompat.*`：运行环境判定（入口点 `0x301000` + ERA 模块复核）、测量 Hook 时序、wogcn 宽度恢复与 Hook 覆盖检测
+- `textLayout.cpp`：颜色码解析、拆行、布局/测量缓存与全部宽度/行数 Hook；`textLayoutCore.h`：与游戏解耦的布局核心模板（注入测宽/颜色/图片实现，含拆行与 align 继承）；`textRender.cpp`：16/32 位像素混合、字形绘制、`DrawBoundedString` Hook
+- `extFont.*`：多代码页（默认 0 = 系统 ANSI，可配 936/950/949/932）DBCS 首字节/转换/可表示字符查表、字形/宽度/阴影掩膜缓存、1MB 分片字形池、按代码页常用区预渲染
 - `defImage.*`：ERA EML 内嵌 DEF 图片（资源缓存、帧裁剪尺寸、PNG 覆盖帧、镜像/切片绘制）
 - `glyphRasterizer*.cpp`：光栅化后端，Win7+ DirectWrite，XP 回退 GDI
-- `log.*`：写入 DLL 同目录 `H3CN.log`（UTF-8），替代 MessageBox 弹窗
-- `src/H3CN.toml`：游戏从插件 DLL 同目录读取的运行时配置（`[General].TextColor`/`DebugLog`/`CodePage`、`[TextColor]`、`[MessageBox]`、`[[Fonts]]`）；新增配置项需同时改 `init()` 解析与 toml 默认值
-- `tests/`：不依赖游戏的纯逻辑测试（独立 exe + ctest）；新增纯函数时优先补测试
+- `log.*`：写入 DLL 同目录 `H3CN.log`（UTF-8，启动截断并持有句柄），替代 MessageBox 弹窗
+- `src/H3CN.toml`：游戏从插件 DLL 同目录读取的运行时配置（`[General].TextColor`/`DebugLog`/`CodePage`、`[TextColor]`、`[MessageBox]`、`[[Fonts]]` 含 `PreloadCommon`）；新增配置项需同时改 `config.cpp` 解析与 toml 默认值
+- `tests/`：不依赖游戏的纯逻辑测试（独立 exe + ctest，覆盖编码/颜色/拆行/EML/配置解析/随机鲁棒性）；新增纯函数时优先补测试
 - `cmake/WindowsXP.cmake`：VC-LTL + YY-Thunks 固定版本集成；`cmake/CopyIfNotExists.cmake`：仅目标不存在时复制（部署默认 toml）
 
 ## 约定
