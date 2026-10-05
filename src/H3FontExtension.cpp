@@ -27,6 +27,15 @@ namespace H3FontExtension
     /** @brief 字体名 → 扩展字库映射表（key 为小写字体名，如 "medfont.fnt"） */
     static std::unordered_map<std::string, ExtFont> gExtFontTable;
 
+    /** @brief 当前运行环境（init 按入口点设置，运行期由 ERA 模块检测复核） */
+    gameEnvironment gEnvironment = gameEnvironment::original;
+
+    /** @brief 绘制诊断日志开关（H3CN.toml 的 [General].DebugLog，默认关闭） */
+    bool gDebugLog = false;
+
+    /** @brief ERA / WoG 游戏入口点（h3era.exe / h3era HD.exe，SoD 3.2 基座 + WoG 扩展） */
+    constexpr uint32_t EraGameEntryPoint = 0x301000;
+
     // ============================================================
     // Section 6.5: ERA 共存适配（模块检测与 Hook 覆盖检测）
     // ============================================================
@@ -36,10 +45,11 @@ namespace H3FontExtension
     // 安装时机（OnAfterWoG）晚于本插件（BinkW32 代理，进程启动早期），会直接
     // 覆盖同址的 patcher_x86 跳转。
     //
-    // 兼容策略：
+    // 兼容策略（仅 ERA 环境启用，原版 / HD Mod 的安装时序完全不变）：
     //   1. 与 ERA Rainbow 重叠的 6 个测量 Hook 延迟到首次文本绘制时安装，
     //      使其位于 ERA Hook 链外层（后安装者在链外层），测量结果不再被 ERA 接管；
-    //   2. 其余 Hook 正常在 DllMain 安装，并按首字节快照检测意外覆盖。
+    //   2. 其余 Hook 正常在 DllMain 安装，并按首字节快照检测意外覆盖；
+    //   3. 原版环境在 init 中立即安装全部 Hook，不执行上述 ERA 专属逻辑。
 
     /** @brief 文本/测量 Hook 地址（与 ERA Rainbow 文本 Hook 重叠的地址集合） */
     constexpr uintptr_t kTextHookAddrs[] = {
@@ -61,6 +71,7 @@ namespace H3FontExtension
     static bool gConflictReported[kNumTextHooks] = {};
     static bool gEraPresenceLogged = false;
     static bool gMeasureHooksInstalled = false;
+    static bool gEraModuleChecked = false; ///< 运行期 ERA 模块复核是否已执行（仅一次）
 
     // ------------------------------------------------------------
     // wogcn 对话框宽度固定补丁的检测与恢复（动态弹出框适配）
@@ -137,7 +148,7 @@ namespace H3FontExtension
      * 在 DDraw 初始化与文本绘制早期调用。若发现首字节与安装时快照不一致，
      * 解析跳转目标并判定是否为 ERA 模块，输出错误日志。
      */
-    void detectHookOverwrites()
+    static void detectHookOverwrites()
     {
         for (std::size_t i = 0; i < kNumTextHooks; ++i)
         {
@@ -176,15 +187,18 @@ namespace H3FontExtension
     }
 
     /**
-     * @brief 延迟安装测量 Hook（详见文件头 Section 6.5 注释）
+     * @brief 安装与 ERA Rainbow 重叠的 6 个测量 Hook（幂等，详见 Section 6.5 注释）
      *
-     * 在首次文本绘制时调用一次：此时 ERA 的 OnAfterWoG Hook 已安装完毕，
+     * ERA 环境延后到首次文本绘制时调用：此时 ERA 的 OnAfterWoG Hook 已安装完毕，
      * 本插件补装的 Hook 位于其链外层，测量结果由本插件优先提供。
+     * 原版环境在 init 中直接调用，保持原版启动时序。
+     *
+     * @return 本次调用是否实际执行了安装（幂等：已安装时返回 false）
      */
-    void installMeasureHooks()
+    static bool installMeasureHooks()
     {
         if (gMeasureHooksInstalled)
-            return;
+            return false;
         gMeasureHooksInstalled = true;
 
         gPluginInstance->WriteHiHook(0x4B5580, SPLICE_, EXTENDED_, THISCALL_, H3Font_GetLineCount);
@@ -201,7 +215,7 @@ namespace H3FontExtension
             gSnapshotCaptured[i] = true;
         }
 
-        logInfo("测量 Hook 已延迟安装（首绘时机，位于 ERA Hook 链外层）");
+        return true;
     }
 
     /**
@@ -213,7 +227,7 @@ namespace H3FontExtension
      * 检测到与启动快照不符时恢复原始指令，使宽度重新由本插件的
      * 测量 Hook（0x4B5770/0x4B56F0）动态提供。幂等：无改动时零开销。
      */
-    void restoreDynamicDialogWidth()
+    static void restoreDynamicDialogWidth()
     {
         if (!gDialogWidthSnapshotValid)
             return;
@@ -236,6 +250,44 @@ namespace H3FontExtension
             logInfo("检测到 wogcn 固定对话框宽度补丁：已恢复 0x%08X 的动态宽度计算",
                 static_cast<unsigned>(addr));
         }
+    }
+
+    /**
+     * @brief 运行期复核 ERA 模块（仅执行一次，入口点误判兜底）
+     *
+     * 入口点未识别出 ERA 但检测到 ERA 模块时切换环境。此时原版路径可能已立即
+     * 安装测量 Hook（会被 ERA OnAfterWoG 覆盖），重置门闩以便在首绘时机重装。
+     */
+    static void refreshEraEnvironmentOnce()
+    {
+        if (gEraModuleChecked)
+            return;
+        gEraModuleChecked = true;
+
+        if (gEnvironment == gameEnvironment::era || findEraModule() == nullptr)
+            return;
+
+        gEnvironment = gameEnvironment::era;
+        gMeasureHooksInstalled = false;
+        logInfo("运行期检测到 ERA 模块：切换为 ERA 共存模式（测量 Hook 将重装到链外层）");
+    }
+
+    /**
+     * @brief ERA 共存适配入口（声明与行为说明见 H3FontExtensionInternal.h）
+     *
+     * 原版环境为空操作；ERA 环境在首次文本绘制时执行全部共存逻辑。
+     */
+    void ensureEraCompatibility()
+    {
+        refreshEraEnvironmentOnce();
+
+        if (gEnvironment != gameEnvironment::era)
+            return;
+
+        if (installMeasureHooks())
+            logInfo("测量 Hook 已在首绘时机安装（位于 ERA Hook 链外层）");
+        restoreDynamicDialogWidth();
+        detectHookOverwrites();
     }
 
     // ============================================================
@@ -291,9 +343,14 @@ namespace H3FontExtension
         // 根据游戏的图像模式初始化图像渲染函数指针
         updateBitMode();
 
-        // ERA 共存适配：DDraw 初始化时机晚于 ERA 主模块加载，检测文本 Hook 覆盖情况
-        logEraPresenceOnce();
-        detectHookOverwrites();
+        // ERA 共存适配：DDraw 初始化时机晚于 ERA 主模块加载，复核环境并检测 Hook 覆盖
+        // （原版环境不执行任何 ERA 专属逻辑）
+        refreshEraEnvironmentOnce();
+        if (gEnvironment == gameEnvironment::era)
+        {
+            logEraPresenceOnce();
+            detectHookOverwrites();
+        }
 
         const auto maxWidth = getScreenWidth(gPatcher) - 64 * 2;
         if (gBoxWidthMax < 0)
@@ -322,7 +379,7 @@ namespace H3FontExtension
         case 0x21A944: return "SoD（旧版）";
         case 0x21AB84: return "SoD Polish Gold";
         case 0x239C00: return "HotA";
-        case 0x301000: return "ERA / WoG（h3era.exe / h3era HD.exe）";
+        case EraGameEntryPoint: return "ERA / WoG（h3era.exe / h3era HD.exe）";
         default:       return "未知版本";
         }
     }
@@ -344,7 +401,11 @@ namespace H3FontExtension
         initLog(hModule);
         logInfo("游戏入口点：0x%08X（%s）", gameEntryPoint, describeGameVersion(gameEntryPoint));
 
-        // ERA 环境下记录共存提示（模块可能晚于本插件加载，DDraw 初始化时会再次检测）
+        // 运行环境判定：h3era.exe / h3era HD.exe 为 ERA 共存模式；
+        // ERA 模块可能晚于本插件加载，运行期由 ensureEraCompatibility 复核
+        gEnvironment = (gameEntryPoint == EraGameEntryPoint)
+            ? gameEnvironment::era : gameEnvironment::original;
+        logInfo("运行环境：%s", gEnvironment == gameEnvironment::era ? "ERA 共存模式" : "原版");
         logEraPresenceOnce();
 
 #ifndef NDEBUG
@@ -441,6 +502,9 @@ namespace H3FontExtension
 
             // 文本颜色：[General].TextColor 开关 + [TextColor] 命名颜色表
             gTextColorEnabled = config["General"]["TextColor"].value_or(true);
+
+            // 绘制诊断日志：[General].DebugLog（默认关闭，排查颜色/标签问题时开启）
+            gDebugLog = config["General"]["DebugLog"].value_or(false);
             gTextColorMap.clear();
             if (gTextColorEnabled)
             {
@@ -496,11 +560,15 @@ namespace H3FontExtension
         gPluginInstance->WriteHiHook(0x4B5500, SPLICE_, EXTENDED_, THISCALL_, H3Font_GetCharacterWidth);  // 单字符宽度（GBK 状态机）
         gPluginInstance->WriteHiHook(0x4B5530, SPLICE_, EXTENDED_, THISCALL_, H3Font_GetStringWidth);     // 字符串总宽度
 
-        // 测量 Hook（0x4B5580/5680/56F0/5770/57E0/58F0）由 installMeasureHooks()
-        // 在首次文本绘制时安装：ERA Rainbow 在 OnAfterWoG 用独立引擎覆盖这些地址，
-        // 延迟安装可确保本插件的 Hook 位于其链外层（详见 Section 6.5 注释）。
+        // 测量 Hook（0x4B5580/5680/56F0/5770/57E0/58F0）：
+        //   原版 —— 立即安装，保持原版启动时序；
+        //   ERA  —— 由 ensureEraCompatibility() 在首次绘制时安装：ERA Rainbow 在
+        //           OnAfterWoG 用独立引擎覆盖这些地址，延迟安装可确保位于其链外层
+        //           （详见 Section 6.5 注释）。
+        if (gEnvironment != gameEnvironment::era && installMeasureHooks())
+            logInfo("测量 Hook 已随初始化立即安装（原版时序）");
 
-        // 采集已安装 Hook 首字节快照：供运行期覆盖检测（ERA 共存适配）
+        // 采集已安装 Hook 首字节快照：供 ERA 环境的运行期覆盖检测
         for (std::size_t i = 0; i < kImmediateHookCount; ++i)
         {
             gHookSnapshot[i] = readCodeByte(kTextHookAddrs[i]);
@@ -517,7 +585,9 @@ namespace H3FontExtension
         }
         gDialogWidthSnapshotValid = true;
 
-        logInfo("初始化完成：基础 Hook 已注册（测量 Hook 将于首次绘制时安装）");
+        logInfo("初始化完成：%s", gEnvironment == gameEnvironment::era
+            ? "基础 Hook 已注册（测量 Hook 将于首次绘制时安装）"
+            : "全部 Hook 已注册（原版时序）");
         return true;
     }
 

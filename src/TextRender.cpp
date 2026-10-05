@@ -548,15 +548,8 @@ namespace H3FontExtension
         if (!szText || iBoxWidth == 0 || !pPcx || !pFont->ext_data)
             return;
 
-        // 首次绘制时机：安装与 ERA Rainbow 重叠的测量 Hook（位于其链外层）
-        installMeasureHooks();
-
-        // 动态弹出框适配：恢复 wogcn 固定的对话框宽度计算（幂等，低开销）
-        restoreDynamicDialogWidth();
-
-        // ERA 共存适配：绘制路径兜底检测 Hook 覆盖
-        // （旧版 ERA Rainbow 安装时机可能晚于 DDraw 初始化，见 H3FontExtension.cpp）
-        detectHookOverwrites();
+        // ERA 共存适配：首绘时安装测量 Hook、恢复动态宽度并检测覆盖（原版为空操作）
+        ensureEraCompatibility();
 
         // 绘制前重新判定色深：此时 HD Mod 已完全初始化，判定最可靠，
         // 且能感知运行中的色深切换
@@ -600,8 +593,9 @@ namespace H3FontExtension
         if (textLines.empty())
             return;
 
-        // 诊断日志：按字体去重，每个字体记录前 8 次绘制（默认色/标签解析/文本片段），
-        // 用于 ERA 环境颜色问题定位
+        // 诊断日志（[General].DebugLog，默认关闭）：按字体去重，每个字体记录前 8 次绘制，
+        // 用于颜色/标签问题定位
+        if (gDebugLog)
         {
             struct DrawDiagEntry
             {
