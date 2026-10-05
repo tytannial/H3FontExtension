@@ -43,33 +43,8 @@ namespace H3FontExtension
     /** @brief 检测并更新色深模式（16/32 位） */
     void updateBitMode();
 
-    // ============================================================
-    // 运行环境（原版 / ERA 共存；定义于 H3FontExtension.cpp）
-    // ============================================================
-
-    /** @brief 运行环境类型 */
-    enum class gameEnvironment : uint8_t
-    {
-        original = 0, ///< 原版 / HD Mod（测量 Hook 启动即安装，保持原版时序）
-        era = 1       ///< ERA / WoG（h3era.exe 等，测量 Hook 延迟到首绘抢占链外层）
-    };
-
-    /** @brief 当前运行环境（init 时按 PE 入口点判定，运行期由 ERA 模块检测复核） */
-    extern gameEnvironment gEnvironment;
-
     /** @brief 是否启用绘制诊断日志（H3CN.toml 的 [General].DebugLog，默认关闭） */
     extern bool gDebugLog;
-
-    /**
-     * @brief ERA 共存适配入口（定义于 H3FontExtension.cpp，首次文本绘制时调用）
-     *
-     * 原版环境为空操作；ERA 环境执行：
-     *   1. 运行期复核 ERA 模块（入口点误判兜底），必要时重装测量 Hook 到链外层；
-     *   2. 安装与 ERA Rainbow 重叠的 6 个测量 Hook（幂等，见 init 中的时序说明）；
-     *   3. 恢复 wogcn 改写的固定对话框宽度计算；
-     *   4. 按首字节快照检测文本 Hook 覆盖情况（每地址仅报告一次）。
-     */
-    void ensureEraCompatibility();
 
     /**
      * @brief 获取文本的预处理布局（缓存命中则零解析，未命中则构建并填充缓存）

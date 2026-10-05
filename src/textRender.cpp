@@ -7,6 +7,7 @@
 #include "H3FontExtensionInternal.h"
 
 #include "defImage.h"
+#include "eraCompat.h"
 #include "log.h"
 
 #include <algorithm>

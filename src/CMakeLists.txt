@@ -9,6 +9,8 @@ add_library(H3CN SHARED
     defImage.cpp
     defImage.h
     emlParser.h
+    eraCompat.cpp
+    eraCompat.h
     extFont.cpp
     extFont.h
     glyphRasterizer.cpp
