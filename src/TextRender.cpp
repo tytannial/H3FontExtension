@@ -6,6 +6,10 @@
 
 #include "H3FontExtensionInternal.h"
 
+#include "DefImage.h"
+#include "Log.h"
+
+#include <algorithm>
 #include <cstring>
 
 namespace H3FontExtension
@@ -290,6 +294,87 @@ namespace H3FontExtension
     }
 
     /**
+     * @brief 绘制一个内嵌 DEF 图片锚点（行内完整帧 / 块级逐行切片）
+     *
+     * 行内图片：完整帧 + valign 垂直对齐；
+     * 块级图片：按字体行高逐行切片绘制（与 ERA 行重建公式一致），
+     * 超出行数或文本框底部的切片停止绘制。
+     * 16/32 位像素格式由游戏绘制函数（0x47B610）的适配层处理，此处不区分色深。
+     *
+     * @param img        图片锚点（sprite/帧/切片/镜像）
+     * @param pcx        目标 PCX
+     * @param x          锚点的水平位置（占位框左边缘）
+     * @param lineY      首行顶部 Y
+     * @param fontHeight 行高
+     * @param bottomBound 文本框底部 Y（超出不再绘制）
+     */
+    static void drawImageAnchor(const ImageAnchor& img, Bitmap16Bit* pcx,
+        int x, int lineY, int fontHeight, int bottomBound)
+    {
+        if (!img.sprite || img.sliceHeight <= 0)
+            return;
+
+        if (img.numLines <= 1)
+        {
+            // 行内图片：完整帧 + valign 行内对齐
+            int y;
+            switch (img.valign)
+            {
+            case ImageVAlign::Top:
+                y = lineY;
+                break;
+            case ImageVAlign::Bottom:
+                y = lineY + fontHeight - img.sliceHeight;
+                break;
+            case ImageVAlign::Middle:
+            default:
+                y = lineY + (fontHeight - img.sliceHeight) / 2;
+                break;
+            }
+            y += img.offsetY;
+
+            if (y < bottomBound)
+            {
+                drawSpriteFrame(img.sprite, img.group, img.frame,
+                    0, img.sliceStartY, 0, img.sliceHeight,
+                    pcx, x + img.offsetX, y, img.mirror);
+            }
+            return;
+        }
+
+        // 块级图片：按行高逐行切片
+        for (int n = 0; n < img.numLines; ++n)
+        {
+            int srcY;
+            int srcH;
+            int dstOffY;
+            if (n == 0)
+            {
+                srcY = img.sliceStartY;
+                srcH = std::min(img.sliceHeight, fontHeight - img.offsetY);
+                dstOffY = img.offsetY;
+            }
+            else
+            {
+                srcY = n * fontHeight - img.offsetY;
+                srcH = std::min(img.sliceHeight - srcY, fontHeight);
+                dstOffY = 0;
+            }
+
+            if (srcH <= 0)
+                break;
+
+            const int y = lineY + n * fontHeight + dstOffY;
+            if (y >= bottomBound)
+                break;
+
+            drawSpriteFrame(img.sprite, img.group, img.frame,
+                0, srcY, 0, srcH,
+                pcx, x + img.offsetX, y, img.mirror);
+        }
+    }
+
+    /**
      * @brief 逐行绘制预处理后的文本（含颜色切换与水平对齐）
      *
      * @tparam Is32       是否 32 位色深
@@ -345,6 +430,10 @@ namespace H3FontExtension
             std::size_t stopIdx = 0;
             const std::size_t stopCount = line.stops.size();
 
+            // 图片锚点跟踪（按 bytePos 升序）
+            std::size_t imageIdx = 0;
+            const std::size_t imageCount = line.images.size();
+
             const int lineY = iY + startY + rowIdx * fontHeight;
             const int asciiLineY = lineY + asciiShift; // 原版位图 ASCII 行位置
             const int gdiLineY = lineY + shift;        // GDI 字形行内居中位置
@@ -366,6 +455,15 @@ namespace H3FontExtension
                 {
                     curColor = line.stops[stopIdx].color;
                     ++stopIdx;
+                }
+
+                // 在当前位置绘制内嵌图片锚点并推进占位宽度
+                while (imageIdx < imageCount && line.images[imageIdx].bytePos == byte_pos)
+                {
+                    const ImageAnchor& img = line.images[imageIdx];
+                    drawImageAnchor(img, pPcx, curX, lineY, fontHeight, bottomBound);
+                    curX += img.width;
+                    ++imageIdx;
                 }
 
                 const uint8_t code = static_cast<uint8_t>(*p);
@@ -408,6 +506,15 @@ namespace H3FontExtension
                 }
             }
 
+            // 行尾图片锚点（bytePos == clean text 长度）
+            while (imageIdx < imageCount)
+            {
+                const ImageAnchor& img = line.images[imageIdx];
+                drawImageAnchor(img, pPcx, curX, lineY, fontHeight, bottomBound);
+                curX += img.width;
+                ++imageIdx;
+            }
+
             // 行尾光标（cursorPos 等于本行可见字符数）
             if (cursorPos != -1 && cursorPos == charIdx)
                 drawChar<Is32>(pFont, pPcx, L'_', curX, glyphY(L'_'), curColor, shadowColor);
@@ -440,6 +547,16 @@ namespace H3FontExtension
     {
         if (!szText || iBoxWidth == 0 || !pPcx || !pFont->ext_data)
             return;
+
+        // 首次绘制时机：安装与 ERA Rainbow 重叠的测量 Hook（位于其链外层）
+        installMeasureHooks();
+
+        // 动态弹出框适配：恢复 wogcn 固定的对话框宽度计算（幂等，低开销）
+        restoreDynamicDialogWidth();
+
+        // ERA 共存适配：绘制路径兜底检测 Hook 覆盖
+        // （旧版 ERA Rainbow 安装时机可能晚于 DDraw 初始化，见 H3FontExtension.cpp）
+        detectHookOverwrites();
 
         // 绘制前重新判定色深：此时 HD Mod 已完全初始化，判定最可靠，
         // 且能感知运行中的色深切换
@@ -482,6 +599,72 @@ namespace H3FontExtension
             getOrCreateLayout(pFont, szText, iBoxWidth, default_color, highlight_color, is32bit);
         if (textLines.empty())
             return;
+
+        // 诊断日志：按字体去重，每个字体记录前 8 次绘制（默认色/标签解析/文本片段），
+        // 用于 ERA 环境颜色问题定位
+        {
+            struct DrawDiagEntry
+            {
+                uintptr_t p16Addr;
+                int count;
+            };
+            static DrawDiagEntry diag[16] = {};
+            static int diagFonts = 0;
+
+            const uintptr_t palAddr = reinterpret_cast<uintptr_t>(&pFont->p16);
+            int slot = -1;
+            for (int k = 0; k < diagFonts; ++k)
+            {
+                if (diag[k].p16Addr == palAddr)
+                {
+                    slot = k;
+                    break;
+                }
+            }
+            if (slot < 0 && diagFonts < 16)
+            {
+                slot = diagFonts++;
+                diag[slot].p16Addr = palAddr;
+                diag[slot].count = 0;
+            }
+
+            if (slot >= 0 && diag[slot].count < 8)
+            {
+                ++diag[slot].count;
+
+                // 文本前 24 字节转 HEX（GBK 安全，不做字符解析）
+                char snippet[49];
+                int n = 0;
+                for (; n < 24 && szText[n]; ++n)
+                {
+                    const unsigned char c = static_cast<unsigned char>(szText[n]);
+                    snippet[n * 2] = "0123456789ABCDEF"[c >> 4];
+                    snippet[n * 2 + 1] = "0123456789ABCDEF"[c & 0xF];
+                }
+                snippet[n * 2] = '\0';
+
+                // 首行首个颜色标签的解析结果（stops 仅在文本含颜色标签时非空）
+                unsigned tagPos = 0;
+                unsigned tagColor = 0;
+                unsigned tagCount = 0;
+                if (!textLines[0].stops.empty())
+                {
+                    tagCount = static_cast<unsigned>(textLines[0].stops.size());
+                    tagPos = static_cast<unsigned>(textLines[0].stops[0].byte_pos);
+                    tagColor = static_cast<unsigned>(textLines[0].stops[0].color);
+                }
+
+                logInfo("绘制诊断[字体%d #%d]：idx=0x%X ci=%d def=0x%08X hi=0x%08X shadow=0x%08X "
+                    "resType=%d c[13]=0x%04X c[255]=0x%04X mode=%d tag0=(%u,0x%08X,n%u) text=%s",
+                    slot, diag[slot].count, static_cast<unsigned>(uColorIdx), static_cast<int>(ci),
+                    static_cast<unsigned>(default_color), static_cast<unsigned>(highlight_color),
+                    static_cast<unsigned>(shadowColor),
+                    static_cast<int>(pFont->p16.resType),
+                    static_cast<unsigned>(pFont->p16.Palette[13]),
+                    static_cast<unsigned>(pFont->p16.Palette[255]),
+                    gBitMode, tagPos, tagColor, tagCount, snippet);
+            }
+        }
 
         const int lineCount = static_cast<int>(textLines.size());
 

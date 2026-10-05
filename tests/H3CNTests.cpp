@@ -54,6 +54,73 @@ namespace
         }
     };
 
+    /** @brief 测试颜色解析：模拟生产 color_resolver 的 ERA 兼容路径 */
+    struct test_colors_eml
+    {
+        DWORD operator()(const char* code, std::size_t len, DWORD fallback, bool is32bit) const
+        {
+            if (len == 0)
+                return fallback;
+
+            if (isEmlTextTag(code, len))
+            {
+                const char* value = nullptr;
+                std::size_t valueLen = 0;
+                if (!findEmlAttr(code + 4, len - 4, "color", 5, value, valueLen))
+                    return fallback;
+                code = value;
+                len = valueLen;
+            }
+
+            DWORD rgb = 0;
+            if (parseHexColorCode(code, len, rgb))
+                return is32bit ? rgb : static_cast<DWORD>(rgb888ToRgb565(rgb));
+
+            if (len == 3 && equalsIgnoreCaseAscii(code, "red", 3))
+                return 0x00FF0000;
+            return fallback;
+        }
+    };
+
+    /**
+     * @brief 测试内嵌图片实现：DEF 名 "img" 宽度固定 4px
+     *
+     * 同时提供两种签名，分别注入 splitTextIntoLines/forEachVisibleChar（度量）
+     * 与 preprocessLine（锚点收集）；块级图片固定占 2 行以便断言。
+     */
+    struct test_images
+    {
+        bool operator()(const char* code, std::size_t len, ImageTokenMetrics& out) const
+        {
+            InlineImageSpec spec;
+            if (!parseInlineImageTag(code, len, spec) || spec.defName != "img")
+                return false;
+
+            out.width = 4;
+            out.isBlock = spec.isBlock;
+            out.numLines = spec.isBlock ? 2 : 1;
+            return true;
+        }
+
+        bool operator()(const char* code, std::size_t len, ImageAnchor& anchor) const
+        {
+            InlineImageSpec spec;
+            if (!parseInlineImageTag(code, len, spec) || spec.defName != "img")
+                return false;
+
+            anchor.width = 4;
+            anchor.height = 4;
+            anchor.group = spec.group;
+            anchor.frame = spec.frame;
+            anchor.isBlock = spec.isBlock;
+            anchor.mirror = spec.mirror;
+            anchor.sliceStartY = 0;
+            anchor.sliceHeight = 4;
+            anchor.numLines = spec.isBlock ? 2 : 1;
+            return true;
+        }
+    };
+
     void testIsSingleByte()
     {
         CHECK(isSingleByte(0x00));
@@ -112,7 +179,7 @@ namespace
     {
         // "ab cd"：box=4 → "ab" 与 "cd" 分两行（空格不落行首）
         std::vector<TextLineStruct> lines;
-        splitTextIntoLines(test_width{}, true, "ab cd", 4, lines);
+        splitTextIntoLines(test_width{}, test_images{}, true, "ab cd", 4, lines);
         CHECK(lines.size() == 2);
         if (lines.size() == 2)
         {
@@ -126,7 +193,7 @@ namespace
         // 三个汉字（各 2px），box=4 → 每行两个 / 一个，超宽词逐字符拆行
         const char text[] = "\xD6\xD0\xCE\xC4\xD7\xD6"; // 中文字（GBK）
         std::vector<TextLineStruct> lines;
-        splitTextIntoLines(test_width{}, true, text, 4, lines);
+        splitTextIntoLines(test_width{}, test_images{}, true, text, 4, lines);
         CHECK(lines.size() == 2);
         if (lines.size() == 2)
         {
@@ -140,7 +207,7 @@ namespace
         // 英文词 + 空格 + 超长中文串（超宽词）：第一行继续填满，而非 "ERA" 独占一行
         const char text[] = "ERA 3\xD6\xD0\xCE\xC4\xB2\xE2\xCA\xD4\xCE\xC4\xB1\xBE"; // "ERA 3中文测试文本"
         std::vector<TextLineStruct> lines;
-        splitTextIntoLines(test_width{}, true, text, 8, lines);
+        splitTextIntoLines(test_width{}, test_images{}, true, text, 8, lines);
         CHECK(lines.size() == 3);
         if (lines.size() == 3)
         {
@@ -153,7 +220,7 @@ namespace
     void testSplitExplicitNewline()
     {
         std::vector<TextLineStruct> lines;
-        splitTextIntoLines(test_width{}, true, "a\nb", 10, lines);
+        splitTextIntoLines(test_width{}, test_images{}, true, "a\nb", 10, lines);
         CHECK(lines.size() == 2);
         if (lines.size() == 2)
         {
@@ -166,7 +233,7 @@ namespace
     {
         // 颜色码不参与宽度："{~red}ab" 宽 2，且原始标记保留在行缓冲中
         std::vector<TextLineStruct> lines;
-        splitTextIntoLines(test_width{}, true, "{~red}ab", 10, lines);
+        splitTextIntoLines(test_width{}, test_images{}, true, "{~red}ab", 10, lines);
         CHECK(lines.size() == 1);
         if (lines.size() == 1)
         {
@@ -182,7 +249,7 @@ namespace
         src.line_width = 3;
 
         CleanLine clean;
-        preprocessLine(test_width{}, test_colors{}, true, src, 0x00111111, 0x00222222, true, clean);
+        preprocessLine(test_width{}, test_colors{}, test_images{}, true, src, 0x00111111, 0x00222222, true, clean);
 
         CHECK(clean.text == "abc");
         CHECK(clean.line_width == 3);
@@ -203,7 +270,7 @@ namespace
         src.line_width = 1;
 
         CleanLine clean;
-        preprocessLine(test_width{}, test_colors{}, false, src, 0x00111111, 0x00222222, true, clean);
+        preprocessLine(test_width{}, test_colors{}, test_images{}, false, src, 0x00111111, 0x00222222, true, clean);
 
         CHECK(clean.text == "a");
         CHECK(clean.stops.size() == 1);
@@ -243,6 +310,224 @@ namespace
         CHECK(highlight);
     }
 
+    void testParseHexColorCode()
+    {
+        DWORD rgb = 0;
+        CHECK(parseHexColorCode("#FF8000", 7, rgb) && rgb == 0xFF8000);
+        CHECK(parseHexColorCode("FF8000", 6, rgb) && rgb == 0xFF8000);
+        CHECK(parseHexColorCode("ff8000", 6, rgb) && rgb == 0xFF8000);
+        // 8 位 RRGGBBAA：忽略 alpha，仅取 RGB
+        CHECK(parseHexColorCode("FF800080", 8, rgb) && rgb == 0xFF8000);
+        CHECK(parseHexColorCode("#FF800080", 9, rgb) && rgb == 0xFF8000);
+        // 非法输入
+        CHECK(!parseHexColorCode("FF800", 5, rgb));
+        CHECK(!parseHexColorCode("FF80000", 7, rgb));
+        CHECK(!parseHexColorCode("GG8000", 6, rgb));
+        CHECK(!parseHexColorCode("", 0, rgb));
+        CHECK(!parseHexColorCode("#", 1, rgb));
+    }
+
+    void testFindEmlAttr()
+    {
+        const char attrs[] = "color=Red align=\"center\" from-y=10";
+        constexpr std::size_t attrsLen = sizeof(attrs) - 1;
+
+        const char* value = nullptr;
+        std::size_t valueLen = 0;
+
+        CHECK(findEmlAttr(attrs, attrsLen, "color", 5, value, valueLen));
+        CHECK(valueLen == 3 && std::memcmp(value, "Red", 3) == 0);
+
+        CHECK(findEmlAttr(attrs, attrsLen, "align", 5, value, valueLen));
+        CHECK(valueLen == 6 && std::memcmp(value, "center", 6) == 0);
+
+        CHECK(findEmlAttr(attrs, attrsLen, "from-y", 6, value, valueLen));
+        CHECK(valueLen == 2 && std::memcmp(value, "10", 2) == 0);
+
+        // 键名大小写不敏感
+        CHECK(findEmlAttr(attrs, attrsLen, "COLOR", 5, value, valueLen));
+
+        CHECK(!findEmlAttr(attrs, attrsLen, "missing", 7, value, valueLen));
+    }
+
+    void testEmlTagSkipping()
+    {
+        // EML 复合标签含空格，必须整体跳过（不能把属性文本当作可见字符）
+        std::vector<TextLineStruct> lines;
+        splitTextIntoLines(test_width{}, test_images{}, true, "{~text color=Red}ab", 10, lines);
+        CHECK(lines.size() == 1);
+        if (lines.size() == 1)
+        {
+            CHECK(lines[0].line_width == 2);
+            CHECK(lines[0].text == "{~text color=Red}ab");
+        }
+
+        // 未匹配到资源的图片标签按零宽跳过（test_images 仅识别 "img"）
+        lines.clear();
+        splitTextIntoLines(test_width{}, test_images{}, true, "{~>image:1:2 block}ab", 10, lines);
+        CHECK(lines.size() == 1);
+        if (lines.size() == 1)
+        {
+            CHECK(lines[0].line_width == 2);
+        }
+    }
+
+    void testPreprocessEml()
+    {
+        TextLineStruct src;
+        src.text = "{~text color=#00FF00}x";
+        src.line_width = 1;
+
+        CleanLine clean;
+        preprocessLine(test_width{}, test_colors_eml{}, test_images{}, true, src, 0x00111111, 0x00222222, true, clean);
+
+        CHECK(clean.text == "x");
+        CHECK(clean.stops.size() == 1);
+        if (clean.stops.size() == 1)
+        {
+            CHECK(clean.stops[0].byte_pos == 0);
+            CHECK(clean.stops[0].color == 0x0000FF00);
+        }
+
+        // 无 # 的 6 位十六进制与 8 位 RRGGBBAA（32 位与 16 位两条路径）
+        CHECK(test_colors_eml{}(("FF0000"), 6, 0xBAD, true) == 0x00FF0000);
+        CHECK(test_colors_eml{}(("FF000080"), 8, 0xBAD, true) == 0x00FF0000);
+        CHECK(test_colors_eml{}(("FF0000"), 6, 0xBAD, false) == rgb888ToRgb565(0xFF0000));
+
+        // 大小写不敏感命名颜色
+        CHECK(test_colors_eml{}(("RED"), 3, 0xBAD, true) == 0x00FF0000);
+
+        // EML 标签无 color 属性 → 回退
+        const char noColor[] = "text align=center";
+        CHECK(test_colors_eml{}(noColor, sizeof(noColor) - 1, 0xBAD, true) == 0xBAD);
+    }
+
+    void testParseInlineImageTag()
+    {
+        InlineImageSpec spec;
+
+        // 基本：仅 DEF 名
+        CHECK(parseInlineImageTag(">img", 4, spec));
+        CHECK(spec.defName == "img" && spec.group == 0 && spec.frame == 0);
+        CHECK(!spec.isBlock && !spec.mirror);
+        CHECK(spec.valign == ImageVAlign::Middle);
+
+        // 单参数 = frame
+        CHECK(parseInlineImageTag(">img:3", 6, spec));
+        CHECK(spec.group == 0 && spec.frame == 3);
+
+        // 双参数 = group:frame
+        CHECK(parseInlineImageTag(">img:2:5", 8, spec));
+        CHECK(spec.group == 2 && spec.frame == 5);
+
+        // 引号包裹的 DEF 名（可含空格）
+        CHECK(parseInlineImageTag(">\"my def.def\":1", 15, spec));
+        CHECK(spec.defName == "my def.def" && spec.frame == 1);
+
+        // 全部属性
+        const char full[] = ">img:2:5 block mirror valign=bottom from-y=1 height=8 offset-y=2";
+        CHECK(parseInlineImageTag(full, sizeof(full) - 1, spec));
+        CHECK(spec.group == 2 && spec.frame == 5);
+        CHECK(spec.isBlock && spec.mirror);
+        CHECK(spec.valign == ImageVAlign::Bottom);
+        CHECK(spec.fromY == 1 && spec.sliceHeight == 8 && spec.offsetY == 2);
+
+        // valign 大小写不敏感
+        const char top[] = ">img valign=TOP";
+        CHECK(parseInlineImageTag(top, sizeof(top) - 1, spec) && spec.valign == ImageVAlign::Top);
+
+        // 非法输入
+        CHECK(!parseInlineImageTag(">", 1, spec));
+        CHECK(!parseInlineImageTag("img", 3, spec));
+        CHECK(!parseInlineImageTag("> ", 2, spec));
+    }
+
+    void testHasEmlFlag()
+    {
+        const char attrs[] = "block mirror=1 valign=top";
+        constexpr std::size_t attrsLen = sizeof(attrs) - 1;
+        CHECK(hasEmlFlag(attrs, attrsLen, "block", 5));
+        CHECK(hasEmlFlag(attrs, attrsLen, "mirror", 6));
+        CHECK(hasEmlFlag(attrs, attrsLen, "BLOCK", 5)); // 大小写不敏感
+        CHECK(!hasEmlFlag(attrs, attrsLen, "from-y", 6));
+        CHECK(!hasEmlFlag(attrs, attrsLen, "bloc", 4));
+    }
+
+    void testImageLayout()
+    {
+        // 图片占位宽度计入行宽：a(1) + img(4) + b(1) = 6
+        std::vector<TextLineStruct> lines;
+        splitTextIntoLines(test_width{}, test_images{}, true, "a{~>img}b", 10, lines);
+        CHECK(lines.size() == 1);
+        if (lines.size() == 1)
+        {
+            CHECK(lines[0].line_width == 6);
+            CHECK(lines[0].text == "a{~>img}b");
+        }
+
+        // 图片放不下时作为不可分割单元整体换行
+        lines.clear();
+        splitTextIntoLines(test_width{}, test_images{}, true, "aaaa{~>img}", 5, lines);
+        CHECK(lines.size() == 2);
+        if (lines.size() == 2)
+        {
+            CHECK(lines[0].text == "aaaa" && lines[0].line_width == 4);
+            CHECK(lines[1].text == "{~>img}" && lines[1].line_width == 4);
+        }
+
+        // 预处理：图片生成锚点且不产生可见字符
+        TextLineStruct src;
+        src.text = "{~>img}a";
+        src.line_width = 5;
+
+        CleanLine clean;
+        preprocessLine(test_width{}, test_colors_eml{}, test_images{}, true, src, 0x00111111, 0x00222222, true, clean);
+        CHECK(clean.text == "a");
+        CHECK(clean.images.size() == 1);
+        if (clean.images.size() == 1)
+        {
+            CHECK(clean.images[0].bytePos == 0);
+            CHECK(clean.images[0].width == 4);
+        }
+
+        // 未知 DEF 解析失败：零宽跳过且不产生锚点
+        TextLineStruct src2;
+        src2.text = "{~>unknown}a";
+        src2.line_width = 1;
+
+        CleanLine clean2;
+        preprocessLine(test_width{}, test_colors_eml{}, test_images{}, true, src2, 0x00111111, 0x00222222, true, clean2);
+        CHECK(clean2.text == "a");
+        CHECK(clean2.images.empty());
+    }
+
+    void testBlockImageLayout()
+    {
+        // 空格分隔：abc / 图片行 / 额外占位行 / def（测试实现固定块级占 2 行）
+        std::vector<TextLineStruct> lines;
+        splitTextIntoLines(test_width{}, test_images{}, true, "abc {~>img block} def", 30, lines);
+        CHECK(lines.size() == 4);
+        if (lines.size() == 4)
+        {
+            CHECK(lines[0].text == "abc" && lines[0].line_width == 3);
+            CHECK(lines[1].text == "{~>img block}" && lines[1].line_width == 4);
+            CHECK(lines[2].line_width == 0);
+            CHECK(lines[3].text == "def" && lines[3].line_width == 3);
+        }
+
+        // 无空格紧邻：前缀片段与图片各自独占行
+        lines.clear();
+        splitTextIntoLines(test_width{}, test_images{}, true, "abc{~>img block}def", 30, lines);
+        CHECK(lines.size() == 4);
+        if (lines.size() == 4)
+        {
+            CHECK(lines[0].text == "abc");
+            CHECK(lines[1].text == "{~>img block}");
+            CHECK(lines[2].line_width == 0);
+            CHECK(lines[3].text == "def");
+        }
+    }
+
 } // namespace
 
 int main()
@@ -259,6 +544,14 @@ int main()
     testPreprocessColors();
     testColorDisabled();
     testUpdateColorState();
+    testParseHexColorCode();
+    testFindEmlAttr();
+    testEmlTagSkipping();
+    testPreprocessEml();
+    testParseInlineImageTag();
+    testHasEmlFlag();
+    testImageLayout();
+    testBlockImageLayout();
 
     std::printf("H3CNTests: %d checks, %d failures\n", gChecks, gFailures);
     return (gFailures == 0) ? 0 : 1;
