@@ -4,22 +4,22 @@
 
 add_library(H3CN SHARED
     dllmain.cpp
-    DefImage.cpp
-    DefImage.h
-    ExtFont.cpp
-    ExtFont.h
-    GlyphRasterizer.cpp
-    GlyphRasterizer.h
-    GlyphRasterizerDWrite.cpp
-    GlyphRasterizerGdi.cpp
+    defImage.cpp
+    defImage.h
+    extFont.cpp
+    extFont.h
+    glyphRasterizer.cpp
+    glyphRasterizer.h
+    glyphRasterizerDWrite.cpp
+    glyphRasterizerGdi.cpp
     H3FontExtension.cpp
     H3FontExtension.h
     H3FontExtensionInternal.h
-    Log.cpp
-    Log.h
-    TextLayout.cpp
-    TextLayoutCore.h
-    TextRender.cpp
+    log.cpp
+    log.h
+    textLayout.cpp
+    textLayoutCore.h
+    textRender.cpp
     hook/binkw32hack.h
     resource.h
     H3CN.rc

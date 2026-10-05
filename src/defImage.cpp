@@ -2,7 +2,7 @@
 // ERA EML 内嵌 DEF 图片：资源缓存、帧尺寸与裁剪绘制实现
 //===----------------------------------------------------------------------===//
 
-#include "DefImage.h"
+#include "defImage.h"
 
 #include <algorithm>
 #include <cstddef>

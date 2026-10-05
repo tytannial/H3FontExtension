@@ -4,7 +4,7 @@
 // 运行时按平台能力选择实现：DirectWrite（Windows 7+）优先，GDI 兜底（XP）。
 //===----------------------------------------------------------------------===//
 
-#include "GlyphRasterizer.h"
+#include "glyphRasterizer.h"
 
 namespace H3FontExtension
 {

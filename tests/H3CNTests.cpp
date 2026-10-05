@@ -2,11 +2,11 @@
 // 纯逻辑测试：GBK 编码判定/转换、RGB565 颜色转换、拆行与颜色码解析
 //
 // 不依赖游戏进程，可在开发机直接运行；布局核心算法通过注入固定测宽/
-// 颜色实现验证（TextLayoutCore.h 模板）。
+// 颜色实现验证（textLayoutCore.h 模板）。
 //===----------------------------------------------------------------------===//
 
 #include "H3FontExtension.h"
-#include "TextLayoutCore.h"
+#include "textLayoutCore.h"
 
 #include <Windows.h>
 #include <cstdio>

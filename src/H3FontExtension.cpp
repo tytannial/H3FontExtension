@@ -1,8 +1,8 @@
 #include "H3FontExtensionInternal.h"
 
-#include "DefImage.h"
-#include "Log.h"
-#include "TextLayoutCore.h"
+#include "defImage.h"
+#include "log.h"
+#include "textLayoutCore.h"
 
 #include <toml++/toml.hpp>
 

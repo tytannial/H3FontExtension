@@ -1,14 +1,14 @@
 //===----------------------------------------------------------------------===//
 // 文本布局与测量：颜色码解析、拆行、布局/测量缓存、宽度与行数 Hook
 //
-// 像素混合与字符绘制见 TextRender.cpp，插件入口见 H3FontExtension.cpp。
+// 像素混合与字符绘制见 textRender.cpp，插件入口见 H3FontExtension.cpp。
 //===----------------------------------------------------------------------===//
 
 #include "H3FontExtensionInternal.h"
 
-#include "DefImage.h"
-#include "Log.h"
-#include "TextLayoutCore.h"
+#include "defImage.h"
+#include "log.h"
+#include "textLayoutCore.h"
 
 #include <algorithm>
 #include <unordered_map>

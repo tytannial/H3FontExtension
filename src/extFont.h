@@ -5,7 +5,7 @@
 #include <memory>
 #include <vector>
 
-#include "GlyphRasterizer.h"
+#include "glyphRasterizer.h"
 
 namespace H3FontExtension
 {
@@ -20,7 +20,7 @@ namespace H3FontExtension
      *
      * 把系统字体渲染为游戏 .fnt 所需的字形位图与宽度：
      *   - Windows 7 及以上通过 DirectWrite 取字，Windows XP 回退 GDI
-     *     （平台选择见 GlyphRasterizer.h）
+     *     （平台选择见 glyphRasterizer.h）
      *   - 字形覆盖度与字符宽度按需生成并缓存
      *
      * 字形缓存仅保存 alpha 通道（1 字节/像素）：绘制时前景色来自

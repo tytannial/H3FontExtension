@@ -7,7 +7,7 @@
 //   - 非抗锯齿：ALIASED + ALIASED_1x1
 //===----------------------------------------------------------------------===//
 
-#include "GlyphRasterizer.h"
+#include "glyphRasterizer.h"
 
 #include <Windows.h>
 #include <dwrite.h>

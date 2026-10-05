@@ -2,9 +2,9 @@
 // extFont：扩展字库实现（字形取模后端封装 + 缓存）
 //===----------------------------------------------------------------------===//
 
-#include "ExtFont.h"
+#include "extFont.h"
 
-#include "Log.h"
+#include "log.h"
 
 #include <Windows.h>
 #include <cstring>

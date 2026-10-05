@@ -1,13 +1,13 @@
 //===----------------------------------------------------------------------===//
 // 文本渲染：像素混合（16/32 位双路径）、字形绘制、DrawBoundedString Hook
 //
-// 布局与测量见 TextLayout.cpp，插件入口见 H3FontExtension.cpp。
+// 布局与测量见 textLayout.cpp，插件入口见 H3FontExtension.cpp。
 //===----------------------------------------------------------------------===//
 
 #include "H3FontExtensionInternal.h"
 
-#include "DefImage.h"
-#include "Log.h"
+#include "defImage.h"
+#include "log.h"
 
 #include <algorithm>
 #include <cstring>

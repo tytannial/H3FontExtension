@@ -11,7 +11,7 @@
 #include <string>
 #include <vector>
 
-#include "ExtFont.h"
+#include "extFont.h"
 
 #include <nh3api/core.hpp>
 #include <nh3api/hd_mod.hpp>

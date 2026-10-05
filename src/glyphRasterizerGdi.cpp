@@ -5,7 +5,7 @@
 // 提取 max(R,G,B) 作为覆盖度（ClearType 子像素取最大值保留边缘覆盖）。
 //===----------------------------------------------------------------------===//
 
-#include "GlyphRasterizer.h"
+#include "glyphRasterizer.h"
 
 #include <Windows.h>
 #include <cstring>

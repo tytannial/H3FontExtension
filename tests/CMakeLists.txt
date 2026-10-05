@@ -7,11 +7,11 @@
 
 add_executable(H3CNTests
     H3CNTests.cpp
-    "${CMAKE_SOURCE_DIR}/src/ExtFont.cpp"
-    "${CMAKE_SOURCE_DIR}/src/GlyphRasterizer.cpp"
-    "${CMAKE_SOURCE_DIR}/src/GlyphRasterizerDWrite.cpp"
-    "${CMAKE_SOURCE_DIR}/src/GlyphRasterizerGdi.cpp"
-    "${CMAKE_SOURCE_DIR}/src/Log.cpp"
+    "${CMAKE_SOURCE_DIR}/src/extFont.cpp"
+    "${CMAKE_SOURCE_DIR}/src/glyphRasterizer.cpp"
+    "${CMAKE_SOURCE_DIR}/src/glyphRasterizerDWrite.cpp"
+    "${CMAKE_SOURCE_DIR}/src/glyphRasterizerGdi.cpp"
+    "${CMAKE_SOURCE_DIR}/src/log.cpp"
 )
 
 target_include_directories(H3CNTests PRIVATE "${CMAKE_SOURCE_DIR}/src")
