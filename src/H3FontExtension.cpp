@@ -319,7 +319,14 @@ namespace H3FontExtension
         if (it == gExtFontTable.end())
             it = gExtFontTable.find("medfont.fnt");
         if (it == gExtFontTable.end())
+        {
+            // 未命中：显式清空扩展字段（字体经 operator new 分配、原版构造不初始化
+            // 扩展字段，不设置会产生垃圾指针），该字体按原版字形处理
+            pFont->ext_data = nullptr;
+            pFont->ori_height = pFont->fr.height;
+            logError("字体 %s 无扩展字库配置且无 medfont.fnt 回退，按原版字形处理", fntName);
             return pFont;
+        }
 
         pFont->ext_data = &it->second;
         pFont->ori_height = pFont->fr.height;
@@ -540,7 +547,7 @@ namespace H3FontExtension
         }
 
         // ---------- 初始化字符集编码表 ----------
-        // 无论配置是否加载成功都必须初始化（默认 936/GBK），否则双字节文本无法解析
+        // 无论配置是否加载成功都必须初始化（默认 0 = 系统 ANSI），否则双字节文本无法解析
         extFont::InitEncodingTables(gCodePage);
 
         logInfo("配置摘要：%u 个字体映射、%u 个命名颜色；文字颜色 %s；消息框宽度限制 [%d, %d]；代码页 %u",
@@ -549,6 +556,14 @@ namespace H3FontExtension
             gTextColorEnabled ? "开启" : "关闭",
             gBoxWidthMin, gBoxWidthMax,
             static_cast<unsigned>(gCodePage));
+
+        // 无任何可用字体映射时跳过全部 Hook：让游戏保持纯原版渲染，
+        // 同时避免字体扩展字段（operator new 分配、原版构造不初始化）成为垃圾指针
+        if (gExtFontTable.empty())
+        {
+            logError("未加载任何字体映射（H3CN.toml 缺失或配置无效），跳过 Hook 安装，游戏维持原版渲染");
+            return true;
+        }
 
         // 字体表可能已重建：清空布局缓存避免引用过期字库
         clearLayoutCache();
@@ -561,8 +576,8 @@ namespace H3FontExtension
         // 扩展字体内存分配（font → fontExt，+8 字节）
         gPluginInstance->WriteDword(0x55B9CE + 1, sizeof(fontExt));
 
-        // 字体加载后挂载扩展字库
-        gPluginInstance->WriteHiHook(0x55BAE0, SPLICE_, EXTENDED_, THISCALL_, H3Font_Load_Hook);
+        // 字体加载后挂载扩展字库（0x55BAE0 为 __fastcall(const char*)：ECX 传字体名）
+        gPluginInstance->WriteHiHook(0x55BAE0, SPLICE_, EXTENDED_, FASTCALL1, H3Font_Load_Hook);
 
         // 文本渲染与布局 Hook（前 3 个与 ERA 不冲突，立即安装）
         gPluginInstance->WriteHiHook(0x4B51F0, SPLICE_, DIRECT_, THISCALL_, H3Font_DrawText);           // 文本绘制
