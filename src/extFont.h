@@ -9,11 +9,22 @@
 
 namespace H3FontExtension
 {
-    /** @brief 双字节编码区码起始值（GBK/DBCS 首字节判定阈值） */
+    /** @brief GBK 双字节首字节回退下限（GetCPInfo 不可用时的缺省判定范围） */
     constexpr uint8_t DBCS_SECTION = 0x81;
 
-    /** @brief 双字节编码位码起始值（GBK/DBCS 第二字节判定阈值） */
-    constexpr uint8_t DBCS_POSITION = 0x40;
+    /**
+     * @brief 当前字符集代码页（H3CN.toml 的 [General].CodePage）
+     *
+     * 默认 936（GBK 简体中文）；预置 950（Big5 繁体）/949（EUC-KR 韩语）/
+     * 932（Shift-JIS 日语）等系统代码页，InitEncodingTables 按此构建 DBCS 表。
+     */
+    extern uint32_t gCodePage;
+
+    /** @brief DBCS 首字节判定表（1 = 该字节在当前代码页可为双字节首字节） */
+    extern uint8_t gLeadByteTable[256];
+
+    /** @brief DBCS 双字节 → wchar 查表（索引 (首字节 << 8) | 尾字节；0 = 非法组合） */
+    extern wchar_t gDBCSWideTable[0x10000];
 
     /**
      * @brief 扩展字库（字形取模后端 + 字形/宽度缓存）
@@ -88,17 +99,25 @@ namespace H3FontExtension
             bool bOriginalAscii);
 
         /**
-         * @brief GBK 区码/位码 → wchar_t 转换（带全局查表缓存，避免重复调用 MultiByteToWideChar）
+         * @brief DBCS 双字节 → wchar_t 转换（查全局转换表）
+         * @param lead  首字节
+         * @param trail 尾字节
+         * @return 转换结果；非法组合返回 0（调用前应先用 isDBCSLeadByte 验证）
          */
-        static wchar_t GbkToWchar(uint8_t section, uint8_t position);
+        static wchar_t DBCSToWchar(uint8_t lead, uint8_t trail);
 
         /**
-         * @brief 判断字符是否在 GBK 可表示范围（非 GBK 字符 → 跳过以避方块）
+         * @brief 判断字符是否在当前字符集可表示（不可表示 → 跳过以避方块）
          */
-        static bool IsGbkChar(wchar_t wch);
+        static bool IsEncodableChar(wchar_t wch);
 
-        /** @brief 初始化 GBK 字符集查表（插件 Init 时调用一次） */
-        static void InitGbkTables();
+        /**
+         * @brief 按代码页初始化编码表（插件 Init 时调用一次）
+         *
+         * 构建首字节判定表、双字节 → wchar 转换表与可表示字符集；
+         * 代码页不可用时回退 GBK 判定范围（默认 936）。
+         */
+        static void InitEncodingTables(uint32_t codePage);
 
         /**
          * @brief 获取字形的抗锯齿 alpha 掩膜（按需渲染 + 缓存）

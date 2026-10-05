@@ -412,9 +412,6 @@ namespace H3FontExtension
         logInfo("插件注入成功（调试构建）");
 #endif
 
-        // ---------- 初始化 GBK 查表 ----------
-        extFont::InitGbkTables();
-
         // ---------- 获取 Patcher 实例 ----------
         gPatcher = GetPatcher();
         gPluginInstance = gPatcher->GetInstance("HD.Plugin.H3FontExtension");
@@ -505,6 +502,11 @@ namespace H3FontExtension
 
             // 绘制诊断日志：[General].DebugLog（默认关闭，排查颜色/标签问题时开启）
             gDebugLog = config["General"]["DebugLog"].value_or(false);
+
+            // 字符集代码页：[General].CodePage（936=GBK / 950=Big5 / 949=EUC-KR / 932=Shift-JIS）
+            const int codePage = config["General"]["CodePage"].value_or(936);
+            gCodePage = (codePage > 0) ? static_cast<uint32_t>(codePage) : 936;
+
             gTextColorMap.clear();
             if (gTextColorEnabled)
             {
@@ -535,11 +537,16 @@ namespace H3FontExtension
             logError("H3CN.toml 配置加载失败：%s", e.what());
         }
 
-        logInfo("配置摘要：%u 个字体映射、%u 个命名颜色；文字颜色 %s；消息框宽度限制 [%d, %d]",
+        // ---------- 初始化字符集编码表 ----------
+        // 无论配置是否加载成功都必须初始化（默认 936/GBK），否则双字节文本无法解析
+        extFont::InitEncodingTables(gCodePage);
+
+        logInfo("配置摘要：%u 个字体映射、%u 个命名颜色；文字颜色 %s；消息框宽度限制 [%d, %d]；代码页 %u",
             static_cast<unsigned>(gExtFontTable.size()),
             static_cast<unsigned>(gTextColorMap.size()),
             gTextColorEnabled ? "开启" : "关闭",
-            gBoxWidthMin, gBoxWidthMax);
+            gBoxWidthMin, gBoxWidthMax,
+            static_cast<unsigned>(gCodePage));
 
         // 字体表可能已重建：清空布局缓存避免引用过期字库
         clearLayoutCache();

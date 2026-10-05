@@ -222,7 +222,7 @@ namespace H3FontExtension
             return drawCharBitmap<Is32>(pFont, pOutputPcx, wch, iX, iY, uFontColor, shadowColor);
 
         // 非 GBK 字符 → 跳过（避免 GDI 渲染为方块）
-        if (!extFont::IsGbkChar(wch))
+        if (!extFont::IsEncodableChar(wch))
             return false;
 
         const uint8_t* glyph = cFont->GetGlyphAlpha(wch);
@@ -485,7 +485,7 @@ namespace H3FontExtension
                     uint8_t nextCode = (end - p >= 2) ? static_cast<uint8_t>(p[1]) : 0;
                     if (isDBCSLeadByte(code, nextCode))
                     {
-                        const wchar_t wch = extFont::GbkToWchar(code, nextCode);
+                        const wchar_t wch = extFont::DBCSToWchar(code, nextCode);
                         drawChar<Is32>(pFont, pPcx, wch,
                             curX, glyphY(wch), curColor, shadowColor);
                         if (cursorPos == charIdx)

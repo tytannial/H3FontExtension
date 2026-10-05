@@ -470,7 +470,7 @@ namespace H3FontExtension
             uint8_t nc = static_cast<uint8_t>(*(szText + 1));
             if (isDBCSLeadByte(code, nc))
             {
-                const wchar_t wch = extFont::GbkToWchar(code, nc);
+                const wchar_t wch = extFont::DBCSToWchar(code, nc);
                 const int charW = widthOf(wch);
                 if (!fn(tokenType::DOUBLE_BYTE, charW, 2, nullptr, 0))
                     return szText;
@@ -720,7 +720,7 @@ namespace H3FontExtension
                         dst.text.push_back(raw[i]);
                         dst.text.push_back(raw[i + 1]);
                         dst.advances.push_back(static_cast<uint16_t>(
-                            widthOf(extFont::GbkToWchar(code, nextCode))));
+                            widthOf(extFont::DBCSToWchar(code, nextCode))));
                         i += 2;
                         continue;
                     }
@@ -996,7 +996,7 @@ namespace H3FontExtension
                             const uint8_t nextCode = (p + 1 < realEnd) ? static_cast<uint8_t>(*(p + 1)) : 0;
                             if (isDBCSLeadByte(code, nextCode))
                             {
-                                charW = widthOf(extFont::GbkToWchar(code, nextCode));
+                                charW = widthOf(extFont::DBCSToWchar(code, nextCode));
                                 charBytes = 2;
                             }
                             else

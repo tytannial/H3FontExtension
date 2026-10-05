@@ -157,25 +157,61 @@ namespace
         CHECK(rgb888ToRgb565(0xF8FC00) == 0xFFE0);
     }
 
-    void testGbkTables()
+    void testEncodingTables()
     {
-        extFont::InitGbkTables();
+        // 默认 GBK（CP936）：可表示性判定与双字节往返
+        CHECK(extFont::IsEncodableChar(L'A'));
+        CHECK(extFont::IsEncodableChar(L'中'));
+        CHECK(!extFont::IsEncodableChar(L'\uD55C')); // 韩文音节不在 GBK
 
-        CHECK(extFont::IsGbkChar(L'A'));
-        CHECK(extFont::IsGbkChar(L'中'));
-        CHECK(!extFont::IsGbkChar(L'\uD55C')); // 韩文音节不在 GBK
-
-        // GBK 编码往返：L'中' → WideCharToMultiByte 反查字节 → GbkToWchar 还原
+        // GBK 编码往返：L'中' → WideCharToMultiByte 反查字节 → DBCSToWchar 还原
         char gbk[2] = {};
         const wchar_t wch = L'中';
         const int len = ::WideCharToMultiByte(936, 0, &wch, 1, gbk, 2, nullptr, nullptr);
         CHECK(len == 2);
         if (len == 2)
         {
-            const wchar_t back = extFont::GbkToWchar(
+            const wchar_t back = extFont::DBCSToWchar(
                 static_cast<uint8_t>(gbk[0]), static_cast<uint8_t>(gbk[1]));
             CHECK(back == wch);
         }
+    }
+
+    /** @brief 双字节字符在指定代码页下的编解码往返验证 */
+    bool checkCodePageRoundTrip(uint32_t codePage, wchar_t ch)
+    {
+        char bytes[4] = {};
+        const int len = ::WideCharToMultiByte(codePage, 0, &ch, 1, bytes, 4, nullptr, nullptr);
+        if (len != 2)
+            return false;
+        return extFont::DBCSToWchar(
+            static_cast<uint8_t>(bytes[0]), static_cast<uint8_t>(bytes[1])) == ch;
+    }
+
+    void testLegacyEncodings()
+    {
+        // 繁体中文 BIG5（CP950）
+        extFont::InitEncodingTables(950);
+        CHECK(extFont::IsEncodableChar(L'中'));
+        CHECK(checkCodePageRoundTrip(950, L'中'));
+        CHECK(isDBCSLeadByte(0xA4, 0xA4));
+        CHECK(isSingleByte(0x80)); // BIG5 首字节下限 0xA1 附近，0x80 为单字节
+
+        // 韩语 EUC-KR（CP949）
+        extFont::InitEncodingTables(949);
+        CHECK(extFont::IsEncodableChar(L'가'));
+        CHECK(checkCodePageRoundTrip(949, L'가'));
+        CHECK(isDBCSLeadByte(0xB0, 0xA1));
+
+        // 日语 Shift-JIS（CP932）
+        extFont::InitEncodingTables(932);
+        CHECK(extFont::IsEncodableChar(L'あ'));
+        CHECK(checkCodePageRoundTrip(932, L'あ'));
+        CHECK(extFont::IsEncodableChar(L'\uFF71')); // 半角片假名 ｱ（单字节 0xB1）
+        CHECK(!isDBCSLeadByte(0x82, 0x3F));         // Shift-JIS 尾字节下限 0x40
+
+        // 恢复默认 GBK，避免影响后续用例
+        extFont::InitEncodingTables(936);
     }
 
     void testSplitWords()
@@ -601,10 +637,14 @@ namespace
 
 int main()
 {
+    // 编码表按默认 GBK 初始化（与生产默认配置一致）
+    extFont::InitEncodingTables(936);
+
     testIsSingleByte();
     testIsDBCSLeadByte();
     testRgb888ToRgb565();
-    testGbkTables();
+    testEncodingTables();
+    testLegacyEncodings();
     testSplitWords();
     testSplitCJK();
     testSplitLongCJKWordFill();

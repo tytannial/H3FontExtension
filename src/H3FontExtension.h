@@ -168,25 +168,26 @@ namespace H3FontExtension
     // ============================================================
 
     /**
-     * @brief 判断当前字节是否为合法的双字节字符首字节（GBK/DBCS）
-     * @param code     当前字节
-     * @param nextCode 下一字节
+     * @brief 判断两个字节是否构成当前字符集下的合法双字节字符
+     *
+     * 按 InitEncodingTables 构建的转换表判定（GBK/Big5/EUC-KR/Shift-JIS 等）。
+     * @param code     首字节
+     * @param nextCode 尾字节
      * @return true 表示 code/nextCode 构成一个合法的双字节字符
      */
     inline static bool isDBCSLeadByte(uint8_t code, uint8_t nextCode)
     {
-        // GBK 位码有效范围 0x40..0xFE，其中 0x7F 为非法码位
-        return code >= DBCS_SECTION && nextCode >= DBCS_POSITION && nextCode <= 0xFE && nextCode != 0x7F;
+        return gDBCSWideTable[(code << 8) | nextCode] != 0;
     }
 
     /**
-     * @brief 判断当前字节是否为单字节字符（ASCII 或 0xFF 填充）
+     * @brief 判断当前字节是否不是双字节首字节（ASCII/单字节符号/0xFF 填充）
      * @param code 当前字节
-     * @return true 表示该字节为单字节字符
+     * @return true 表示该字节按单字节处理
      */
     inline static bool isSingleByte(uint8_t code)
     {
-        return code < DBCS_SECTION || code == 0xFF;
+        return gLeadByteTable[code] == 0;
     }
 
     /**

@@ -11,65 +11,115 @@
 
 namespace H3FontExtension
 {
-    /**
-     * @brief GBK 双字节 → wchar_t 全局查表缓存
-     *
-     * 索引为 (区码 << 8) | 位码，0 表示尚未转换。
-     * 拆行、测量、绘制阶段反复查询同一字符时避免重复调用 MultiByteToWideChar。
-     */
-    static wchar_t gGbkWideTable[0x10000];
+    /** @brief 当前字符集代码页（默认 936/GBK，init 按 [General].CodePage 覆盖） */
+    uint32_t gCodePage = 936;
+
+    /** @brief DBCS 首字节判定表（1 = 可为双字节首字节） */
+    uint8_t gLeadByteTable[256] = {};
+
+    /** @brief DBCS 双字节 → wchar 转换表（0 = 非法组合） */
+    wchar_t gDBCSWideTable[0x10000] = {};
 
     /**
-     * @brief wchar_t → 是否 GBK 可表示 全局查表（0 = 不可表示）
+     * @brief wchar_t → 当前字符集可表示 全局查表（0 = 不可表示）
      *
-     * 初始化时对 GBK 全码位（0x8140-0xFEFE，约 2.4 万）做一次
-     * MultiByteToWideChar 扫描，得到精确的 GBK 可表示字符集。
-     * 绘制阶段 O(1) 查表替代区间判断。
+     * 初始化时扫描单字节非首字节区与全部双字节码位，得到精确的
+     * 可表示字符集；绘制阶段 O(1) 查表跳过不可渲染字符。
      */
-    static uint8_t gGbkCharTable[0x10000];
+    static uint8_t gEncodableTable[0x10000];
 
-    void extFont::InitGbkTables()
+    void extFont::InitEncodingTables(uint32_t codePage)
     {
-        ::memset(gGbkCharTable, 0, sizeof(gGbkCharTable));
+        ::memset(gLeadByteTable, 0, sizeof(gLeadByteTable));
+        ::memset(gDBCSWideTable, 0, sizeof(gDBCSWideTable));
+        ::memset(gEncodableTable, 0, sizeof(gEncodableTable));
 
-        // GBK 单字节区：ASCII 可打印字符
-        for (int c = 0x20; c <= 0x7E; ++c)
-            gGbkCharTable[c] = 1;
-
-        // GBK 双字节区全扫描
-        char gbk[2];
-        for (int section = DBCS_SECTION; section <= 0xFE; ++section)
+        // ---------- 首字节判定表：优先取系统代码页信息，失败回退 GBK 范围 ----------
+        CPINFO cpInfo = {};
+        if (codePage == 0 || !::GetCPInfo(codePage, &cpInfo))
         {
-            for (int position = DBCS_POSITION; position <= 0xFE; ++position)
+            codePage = 936;
+            for (int c = DBCS_SECTION; c <= 0xFE; ++c)
+                gLeadByteTable[c] = 1;
+        }
+        else
+        {
+            // CPINFO.LeadByte 为成对区间（闭区间），以 {0,0} 结束
+            for (int i = 0; i + 1 < MAX_LEADBYTES && cpInfo.LeadByte[i] != 0; i += 2)
             {
-                if (position == 0x7F)
-                    continue;
-                gbk[0] = static_cast<char>(section);
-                gbk[1] = static_cast<char>(position);
-                wchar_t wch = 0;
-                if (::MultiByteToWideChar(936, 0, gbk, 2, &wch, 1) == 1)
-                    gGbkCharTable[wch] = 1;
+                for (int c = cpInfo.LeadByte[i]; c <= cpInfo.LeadByte[i + 1]; ++c)
+                    gLeadByteTable[c] = 1;
             }
+        }
+        gCodePage = codePage;
+
+        // ---------- 单字节区：可打印 ASCII + 非首字节可转换字符 ----------
+        // （如 CP932 半角片假名 0xA1-0xDF、CP936 欧元符号 0x80）
+        for (int c = 0x20; c <= 0xFF; ++c)
+        {
+            if (c == 0x7F || gLeadByteTable[c])
+                continue;
+            const char b = static_cast<char>(c);
+            wchar_t wch = 0;
+            if (::MultiByteToWideChar(gCodePage, 0, &b, 1, &wch, 1) == 1 && wch)
+                gEncodableTable[wch] = 1;
+        }
+
+        // ---------- 双字节区全扫描：填充转换表与可表示字符集 ----------
+        // 严格模式（MB_ERR_INVALID_CHARS）精确区分非法组合；个别系统不支持该
+        // 标志时（ERROR_INVALID_FLAGS）回退宽松扫描（XP 兼容）
+        auto scanDBCS = [&](bool strict) -> bool
+        {
+            char pair[2];
+            for (int lead = 0; lead <= 0xFF; ++lead)
+            {
+                if (!gLeadByteTable[lead])
+                    continue;
+                for (int trail = 0; trail <= 0xFF; ++trail)
+                {
+                    pair[0] = static_cast<char>(lead);
+                    pair[1] = static_cast<char>(trail);
+                    wchar_t wch = 0;
+                    const DWORD flags = strict ? MB_ERR_INVALID_CHARS : 0;
+                    if (::MultiByteToWideChar(gCodePage, flags, pair, 2, &wch, 1) == 1 && wch)
+                    {
+                        gDBCSWideTable[(lead << 8) | trail] = wch;
+                        gEncodableTable[wch] = 1;
+                    }
+                    else if (strict && ::GetLastError() == ERROR_INVALID_FLAGS)
+                    {
+                        return false;
+                    }
+                }
+            }
+            return true;
+        };
+
+        if (!scanDBCS(true))
+        {
+            ::memset(gDBCSWideTable, 0, sizeof(gDBCSWideTable));
+            ::memset(gEncodableTable, 0, sizeof(gEncodableTable));
+            for (int c = 0x20; c <= 0xFF; ++c)
+            {
+                if (c == 0x7F || gLeadByteTable[c])
+                    continue;
+                const char b = static_cast<char>(c);
+                wchar_t wch = 0;
+                if (::MultiByteToWideChar(gCodePage, 0, &b, 1, &wch, 1) == 1 && wch)
+                    gEncodableTable[wch] = 1;
+            }
+            scanDBCS(false);
         }
     }
 
-    wchar_t extFont::GbkToWchar(uint8_t section, uint8_t position)
+    wchar_t extFont::DBCSToWchar(uint8_t lead, uint8_t trail)
     {
-        wchar_t& cached = gGbkWideTable[(section << 8) | position];
-        if (cached)
-            return cached;
-
-        char gbk[3] = { static_cast<char>(section), static_cast<char>(position), 0 };
-        wchar_t wch = L'?';
-        if (::MultiByteToWideChar(936, 0, gbk, 2, &wch, 1) <= 0) // CP936 = GBK
-            wch = L'?';
-        cached = wch;
-        return cached;
+        return gDBCSWideTable[(lead << 8) | trail];
     }
 
-    bool extFont::IsGbkChar(wchar_t wch)
+    bool extFont::IsEncodableChar(wchar_t wch)
     {
-        return gGbkCharTable[wch] != 0;
+        return gEncodableTable[wch] != 0;
     }
 
     uint8_t* extFont::glyphPool::Allocate(std::size_t count)

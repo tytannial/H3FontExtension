@@ -702,15 +702,15 @@ namespace H3FontExtension
     }
 
     /**
-     * @brief Hook: 单字节字符宽度查询（GBK 感知状态机）
+     * @brief Hook: 单字节字符宽度查询（DBCS 感知状态机）
      *
      * 原版实现按单字节查 abc 表；唯一调用者 type_dialog_icon::set 会逐字节
      * 顺序遍历字符串并累加宽度。本实现以"待配对首字节"状态处理双字节字符：
      * 首字节挂起并返回 0，配对到合法尾字节时返回扩展字形的步进宽度；
      * ASCII 与原版一致。
      *
-     * 字符编码判定统一走 isSingleByte/isDBCSLeadByte/GbkToWchar，
-     * 后续扩展其他 DBCS 代码页时只需替换这些辅助实现。
+     * 字符编码判定统一走 isSingleByte/isDBCSLeadByte/DBCSToWchar；实际代码页
+     * 由 H3CN.toml 的 [General].CodePage 配置（默认 936/GBK）。
      */
     int __fastcall H3Font_GetCharacterWidth(fontExt* pFont, void* /*edx*/, uint8_t currChar)
     {
@@ -724,7 +724,7 @@ namespace H3FontExtension
         if (lead != 0 && isDBCSLeadByte(lead, currChar))
         {
             return pFont->ext_data
-                ? pFont->ext_data->GetAdvanceWidth(extFont::GbkToWchar(lead, currChar))
+                ? pFont->ext_data->GetAdvanceWidth(extFont::DBCSToWchar(lead, currChar))
                 : 0;
         }
 
