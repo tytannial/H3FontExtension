@@ -6,6 +6,7 @@
 //===----------------------------------------------------------------------===//
 
 #include "H3FontExtension.h"
+#include "config.h"
 #include "textLayoutCore.h"
 
 #include <Windows.h>
@@ -641,6 +642,141 @@ namespace
         }
     }
 
+    /** @brief 线性同余伪随机（固定种子，保证测试可复现） */
+    uint32_t nextRandom(uint32_t& state)
+    {
+        state = state * 1664525u + 1013904223u;
+        return state;
+    }
+
+    void testRobustnessRandomInput()
+    {
+        // 固定种子随机字节流（避开 NUL）：布局核心不得崩溃且数据自洽
+        uint32_t seed = 0x12345678u;
+        for (int iter = 0; iter < 50; ++iter)
+        {
+            const std::size_t len = nextRandom(seed) % 96;
+            std::string text;
+            text.reserve(len);
+            for (std::size_t i = 0; i < len; ++i)
+                text.push_back(static_cast<char>(1 + nextRandom(seed) % 255));
+
+            int tokenWidth = 0;
+            forEachVisibleChar(test_width{}, test_images{}, text.c_str(),
+                [&](tokenType, int width, int /*bytes*/, const char* /*code*/, std::size_t /*codeLen*/)
+                {
+                    tokenWidth += width;
+                    return true;
+                });
+            CHECK(tokenWidth >= 0);
+
+            std::vector<textLineStruct> lines;
+            splitTextIntoLines(test_width{}, test_images{}, true, text.c_str(), 16, lines);
+            for (const textLineStruct& line : lines)
+            {
+                CHECK(line.line_width >= 0);
+
+                cleanLine clean;
+                preprocessLine(test_width{}, test_colors_eml{}, test_images{}, true, line,
+                    0x00111111, 0x00222222, true, clean);
+                CHECK(clean.line_width >= 0);
+                CHECK(clean.advances.size() <= clean.text.size()); // 每个步进至少对应 1 字节
+            }
+        }
+    }
+
+    /** @brief 写入临时文件（内容为 UTF-8 字节；失败返回 false） */
+    bool writeTempFile(const char* content, wchar_t (&path)[MAX_PATH])
+    {
+        wchar_t tempDir[MAX_PATH] = {};
+        if (::GetTempPathW(MAX_PATH, tempDir) == 0)
+            return false;
+        if (::GetTempFileNameW(tempDir, L"h3c", 0, path) == 0)
+            return false;
+
+        const HANDLE file = ::CreateFileW(path, GENERIC_WRITE, 0, nullptr, CREATE_ALWAYS,
+            FILE_ATTRIBUTE_NORMAL, nullptr);
+        if (file == INVALID_HANDLE_VALUE)
+            return false;
+
+        DWORD written = 0;
+        const BOOL ok = ::WriteFile(file, content, static_cast<DWORD>(std::strlen(content)),
+            &written, nullptr);
+        ::CloseHandle(file);
+        return ok != FALSE;
+    }
+
+    void testConfigParsing()
+    {
+        const char toml[] =
+            "[General]\n"
+            "TextColor = false\n"
+            "DebugLog = true\n"
+            "CodePage = 950\n"
+            "[MessageBox]\n"
+            "BoxWidthMin = 300\n"
+            "BoxWidthMax = 800\n"
+            "[TextColor]\n"
+            "Red = 0xFF0000\n"
+            "SkyBlue = 0x87CEEB\n"
+            "[[Fonts]]\n"
+            "Name = \"MEDFONT.FNT\"\n"
+            "ExtFont = \"SimSun\"\n"
+            "Height = 16\n"
+            "Width = 16\n"
+            "PreloadCommon = true\n"
+            "[[Fonts]]\n"
+            "Name = \"bad.fnt\"\n"
+            "Height = 0\n";
+
+        wchar_t path[MAX_PATH] = {};
+        const bool wrote = writeTempFile(toml, path);
+        CHECK(wrote);
+        if (!wrote)
+            return;
+
+        const pluginConfig cfg = loadPluginConfig(path);
+        ::DeleteFileW(path);
+
+        CHECK(!cfg.textColor);
+        CHECK(cfg.debugLog);
+        CHECK(cfg.codePage == 950);
+        CHECK(cfg.boxWidthMin == 300);
+        CHECK(cfg.boxWidthMax == 800);
+        CHECK(cfg.fonts.size() == 1); // Height=0 的条目被跳过
+        CHECK(cfg.namedColors.size() == 2);
+
+        if (cfg.fonts.size() == 1)
+        {
+            CHECK(cfg.fonts[0].name == "medfont.fnt"); // 字体名小写化
+            CHECK(cfg.fonts[0].preloadCommon);
+            CHECK(cfg.fonts[0].originalAscii);         // 未配置项的默认值
+        }
+
+        bool foundRed = false;
+        bool foundSkyBlue = false;
+        for (const auto& [name, rgb] : cfg.namedColors)
+        {
+            if (name == "red" && rgb == 0xFF0000)
+                foundRed = true;
+            if (name == "skyblue" && rgb == 0x87CEEB)
+                foundSkyBlue = true;
+        }
+        CHECK(foundRed);
+        CHECK(foundSkyBlue);
+    }
+
+    void testConfigMissingFile()
+    {
+        // 文件缺失：返回默认配置（fonts 为空、codePage 0、开关默认值）
+        const pluginConfig cfg = loadPluginConfig(L"Z:\\h3cn_nonexistent.toml");
+        CHECK(cfg.fonts.empty());
+        CHECK(cfg.codePage == 0);
+        CHECK(cfg.textColor);
+        CHECK(!cfg.debugLog);
+        CHECK(cfg.boxWidthMax == -1);
+    }
+
 } // namespace
 
 int main()
@@ -671,6 +807,9 @@ int main()
     testHasEmlFlag();
     testImageLayout();
     testBlockImageLayout();
+    testRobustnessRandomInput();
+    testConfigParsing();
+    testConfigMissingFile();
 
     std::printf("H3CNTests: %d checks, %d failures\n", gChecks, gFailures);
     return (gFailures == 0) ? 0 : 1;
