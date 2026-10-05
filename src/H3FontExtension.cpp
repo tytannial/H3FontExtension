@@ -201,12 +201,12 @@ namespace H3FontExtension
             return false;
         gMeasureHooksInstalled = true;
 
-        gPluginInstance->WriteHiHook(0x4B5580, SPLICE_, EXTENDED_, THISCALL_, H3Font_GetLineCount);
-        gPluginInstance->WriteHiHook(0x4B5680, SPLICE_, EXTENDED_, THISCALL_, H3Font_LineWidth);
-        gPluginInstance->WriteHiHook(0x4B56F0, SPLICE_, EXTENDED_, THISCALL_, H3Font_GetLineWidth);
-        gPluginInstance->WriteHiHook(0x4B5770, SPLICE_, EXTENDED_, THISCALL_, H3Font_GetWordWidth);
-        gPluginInstance->WriteHiHook(0x4B57E0, SPLICE_, EXTENDED_, THISCALL_, H3Font_GetLineWrapWidth);
-        gPluginInstance->WriteHiHook(0x4B58F0, SPLICE_, EXTENDED_, THISCALL_, H3Font_SplitTextIntoLines);
+        gPluginInstance->WriteHiHook(0x4B5580, SPLICE_, DIRECT_, THISCALL_, H3Font_GetLineCount);
+        gPluginInstance->WriteHiHook(0x4B5680, SPLICE_, DIRECT_, THISCALL_, H3Font_LineWidth);
+        gPluginInstance->WriteHiHook(0x4B56F0, SPLICE_, DIRECT_, THISCALL_, H3Font_GetLineWidth);
+        gPluginInstance->WriteHiHook(0x4B5770, SPLICE_, DIRECT_, THISCALL_, H3Font_GetWordWidth);
+        gPluginInstance->WriteHiHook(0x4B57E0, SPLICE_, DIRECT_, THISCALL_, H3Font_GetLineWrapWidth);
+        gPluginInstance->WriteHiHook(0x4B58F0, SPLICE_, DIRECT_, THISCALL_, H3Font_SplitTextIntoLines);
 
         // 补采快照：供后续覆盖检测（正常情况下此后不应再被覆盖）
         for (std::size_t i = kImmediateHookCount; i < kNumTextHooks; ++i)
@@ -556,9 +556,9 @@ namespace H3FontExtension
         gPluginInstance->WriteHiHook(0x55BAE0, SPLICE_, EXTENDED_, THISCALL_, H3Font_Load_Hook);
 
         // 文本渲染与布局 Hook（前 3 个与 ERA 不冲突，立即安装）
-        gPluginInstance->WriteHiHook(0x4B51F0, SPLICE_, EXTENDED_, THISCALL_, H3Font_DrawText);           // 文本绘制
-        gPluginInstance->WriteHiHook(0x4B5500, SPLICE_, EXTENDED_, THISCALL_, H3Font_GetCharacterWidth);  // 单字符宽度（GBK 状态机）
-        gPluginInstance->WriteHiHook(0x4B5530, SPLICE_, EXTENDED_, THISCALL_, H3Font_GetStringWidth);     // 字符串总宽度
+        gPluginInstance->WriteHiHook(0x4B51F0, SPLICE_, DIRECT_, THISCALL_, H3Font_DrawText);           // 文本绘制
+        gPluginInstance->WriteHiHook(0x4B5500, SPLICE_, DIRECT_, THISCALL_, H3Font_GetCharacterWidth);  // 单字符宽度（GBK 状态机）
+        gPluginInstance->WriteHiHook(0x4B5530, SPLICE_, DIRECT_, THISCALL_, H3Font_GetStringWidth);     // 字符串总宽度
 
         // 测量 Hook（0x4B5580/5680/56F0/5770/57E0/58F0）：
         //   原版 —— 立即安装，保持原版启动时序；

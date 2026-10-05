@@ -397,8 +397,8 @@ namespace H3FontExtension
     // Section 6: Hook 包装函数
     // ============================================================
     //
-    // 以下函数是对游戏引擎原始字体接口的 Hook 替换。
-    // 签名与原始函数一致（__stdcall，首个参数为 HiHook*），
+    // 以下函数是对游戏引擎原始字体接口的 Hook 替换（DIRECT_ 模式）：
+    // 签名与原始函数完全一致（__fastcall + dummy edx 等价 __thiscall，无 HiHook* 首参），
     // 内部使用 fontExt 扩展字体实现中文支持。
 
     // ---- 测量结果缓存 ----
@@ -448,7 +448,7 @@ namespace H3FontExtension
      *
      * 替换游戏原始的文本拆分逻辑，支持双字节字符和颜色码。
      */
-    void __stdcall H3Font_SplitTextIntoLines(HiHook* /*h*/, fontExt* pFont, char* szText, const int iBoxWidth,
+    void __fastcall H3Font_SplitTextIntoLines(fontExt* pFont, void* /*edx*/, const char* szText, const int iBoxWidth,
         exe_vector<exe_string>& lines)
     {
         lines.clear();
@@ -472,7 +472,7 @@ namespace H3FontExtension
      * 用于消息框等需要根据内容自适应宽度的场景。
      * 结果受 gBoxWidthMin / gBoxWidthMax 约束。
      */
-    int __stdcall H3Font_GetWordWidth(HiHook* /*h*/, fontExt* pFont, char* szText)
+    int __fastcall H3Font_GetWordWidth(fontExt* pFont, void* /*edx*/, const char* szText)
     {
         if (!szText || !*szText || !pFont->ext_data)
             return 0;
@@ -510,7 +510,7 @@ namespace H3FontExtension
      *
      * 模拟换行行为，返回所有行中最宽一行的像素宽度。
      */
-    int __stdcall H3Font_GetLineWrapWidth(HiHook* /*h*/, fontExt* pFont, char* szText, int iBoxWidth)
+    int __fastcall H3Font_GetLineWrapWidth(fontExt* pFont, void* /*edx*/, const char* szText, int iBoxWidth)
     {
         if (!szText || !*szText || !pFont->ext_data)
             return 0;
@@ -552,7 +552,7 @@ namespace H3FontExtension
     /**
      * @brief Hook: 计算文本在指定宽度下的总行数
      */
-    int __stdcall H3Font_GetLineCount(HiHook* /*h*/, fontExt* pFont, char* szText, int iBoxWidth)
+    int __fastcall H3Font_GetLineCount(fontExt* pFont, void* /*edx*/, const char* szText, int iBoxWidth)
     {
         if (!szText || !*szText || !pFont->ext_data)
             return 0;
@@ -618,7 +618,7 @@ namespace H3FontExtension
      * 该函数被消息框特殊文本宽度计算（DoNormalDialog）、文本输入框
      * 裁剪/滚动偏移（textEntryWidget）等使用，替换后中文字符宽度准确。
      */
-    int __stdcall H3Font_LineWidth(HiHook* /*h*/, fontExt* pFont, char* szText)
+    int __fastcall H3Font_LineWidth(fontExt* pFont, void* /*edx*/, const char* szText)
     {
         if (!szText || !*szText || !pFont->ext_data)
             return 0;
@@ -642,7 +642,7 @@ namespace H3FontExtension
     /**
      * @brief Hook: 计算文本中最长行的像素宽度（不换行）
      */
-    int __stdcall H3Font_GetLineWidth(HiHook* /*h*/, fontExt* pFont, char* szText)
+    int __fastcall H3Font_GetLineWidth(fontExt* pFont, void* /*edx*/, const char* szText)
     {
         if (!szText || !*szText || !pFont->ext_data)
             return 0;
@@ -682,7 +682,7 @@ namespace H3FontExtension
      * TBuyBuildWindow::set_prerequisite_text（先决条件文本折行位置判断）与
      * type_map_creation_bar（地图加载进度条文本控件宽度）调用。
      */
-    int __stdcall H3Font_GetStringWidth(HiHook* /*h*/, fontExt* pFont, char* szText)
+    int __fastcall H3Font_GetStringWidth(fontExt* pFont, void* /*edx*/, const char* szText)
     {
         if (!szText || !*szText || !pFont->ext_data)
             return 0;
@@ -712,7 +712,7 @@ namespace H3FontExtension
      * 字符编码判定统一走 isSingleByte/isDBCSLeadByte/GbkToWchar，
      * 后续扩展其他 DBCS 代码页时只需替换这些辅助实现。
      */
-    int __stdcall H3Font_GetCharacterWidth(HiHook* /*h*/, fontExt* pFont, uint8_t currChar)
+    int __fastcall H3Font_GetCharacterWidth(fontExt* pFont, void* /*edx*/, uint8_t currChar)
     {
         // 待配对的 DBCS 首字节（0 = 无）；调用者顺序遍历保证配对顺序
         static uint8_t pendingLead = 0;

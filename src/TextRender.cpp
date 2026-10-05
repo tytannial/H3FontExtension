@@ -531,7 +531,6 @@ namespace H3FontExtension
      *   2. 计算垂直对齐偏移
      *   3. 按色深模板化逐行逐字符绘制（含颜色切换）
      *
-     * @param h           Hook 句柄（未使用）
      * @param pFont       字体指针
      * @param szText      输入文本（含颜色码和控制字符）
      * @param pPcx        目标 PCX 图像缓冲区
@@ -543,7 +542,7 @@ namespace H3FontExtension
      * @param uAlignFlags 对齐标志（font::EJustify 位掩码）
      * @param iFontStyle  输入光标位置（可见字符索引，-1 = 无光标）
      */
-    void __stdcall H3Font_DrawText(HiHook* /*h*/, fontExt* pFont, char* szText, Bitmap16Bit* pPcx,
+    void __fastcall H3Font_DrawText(fontExt* pFont, void* /*edx*/, const char* szText, Bitmap16Bit* pPcx,
         int iX, int iY, int iBoxWidth, int iBoxHeight,
         uint32_t uColorIdx, uint32_t uAlignFlags, int iFontStyle)
     {
