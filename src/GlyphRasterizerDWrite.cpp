@@ -34,10 +34,10 @@ namespace H3FontExtension
     }
 
     /** @brief DirectWrite 字形光栅化后端 */
-    class DWriteGlyphRasterizer final : public IGlyphRasterizer
+    class dWriteGlyphRasterizer final : public iGlyphRasterizer
     {
     public:
-        ~DWriteGlyphRasterizer() override
+        ~dWriteGlyphRasterizer() override
         {
             if (font_face)
                 font_face->Release();
@@ -51,7 +51,7 @@ namespace H3FontExtension
                 factory->Release();
         }
 
-        bool Initialize(const GlyphRasterizerConfig& config) override;
+        bool Initialize(const glyphRasterizerConfig& config) override;
         bool RenderGlyph(wchar_t ch, uint8_t* outAlpha) override;
         int GetAdvanceWidth(wchar_t ch) override;
 
@@ -82,7 +82,7 @@ namespace H3FontExtension
         bool anti_alias = true;      ///< 是否启用抗锯齿
     };
 
-    bool DWriteGlyphRasterizer::Initialize(const GlyphRasterizerConfig& config)
+    bool dWriteGlyphRasterizer::Initialize(const glyphRasterizerConfig& config)
     {
         DWriteCreateFactoryFn createFactory = getDWriteCreateFactory();
         if (!createFactory)
@@ -127,7 +127,7 @@ namespace H3FontExtension
         return true;
     }
 
-    bool DWriteGlyphRasterizer::ResolveFontFace(const char* fontName, bool bold)
+    bool dWriteGlyphRasterizer::ResolveFontFace(const char* fontName, bool bold)
     {
         wchar_t wideName[128] = {};
         if (::MultiByteToWideChar(CP_ACP, 0, fontName, -1, wideName, 128) <= 0)
@@ -158,7 +158,7 @@ namespace H3FontExtension
         return SUCCEEDED(hr) && font_face != nullptr;
     }
 
-    bool DWriteGlyphRasterizer::GetGlyphIndex(wchar_t ch, UINT16& glyphIndex,
+    bool dWriteGlyphRasterizer::GetGlyphIndex(wchar_t ch, UINT16& glyphIndex,
         DWRITE_GLYPH_METRICS& metrics) const
     {
         const UINT32 codePoint = static_cast<UINT32>(static_cast<uint16_t>(ch));
@@ -172,7 +172,7 @@ namespace H3FontExtension
         return SUCCEEDED(hr);
     }
 
-    bool DWriteGlyphRasterizer::RenderGlyphTexture(IDWriteGlyphRunAnalysis* analysis,
+    bool dWriteGlyphRasterizer::RenderGlyphTexture(IDWriteGlyphRunAnalysis* analysis,
         bool clearType, uint8_t* outAlpha)
     {
         const DWRITE_TEXTURE_TYPE textureType =
@@ -230,7 +230,7 @@ namespace H3FontExtension
         return true;
     }
 
-    bool DWriteGlyphRasterizer::RenderGlyph(wchar_t ch, uint8_t* outAlpha)
+    bool dWriteGlyphRasterizer::RenderGlyph(wchar_t ch, uint8_t* outAlpha)
     {
         if (!font_face || !factory || !outAlpha)
             return false;
@@ -270,7 +270,7 @@ namespace H3FontExtension
         return ok;
     }
 
-    int DWriteGlyphRasterizer::GetAdvanceWidth(wchar_t ch)
+    int dWriteGlyphRasterizer::GetAdvanceWidth(wchar_t ch)
     {
         UINT16 glyphIndex = 0;
         DWRITE_GLYPH_METRICS metrics = {};
@@ -282,11 +282,11 @@ namespace H3FontExtension
         return static_cast<int>(advance + 0.5f) + margin_left + margin_right;
     }
 
-    std::unique_ptr<IGlyphRasterizer> createDWriteGlyphRasterizer()
+    std::unique_ptr<iGlyphRasterizer> createDWriteGlyphRasterizer()
     {
         if (!getDWriteCreateFactory())
             return nullptr;
-        return std::make_unique<DWriteGlyphRasterizer>();
+        return std::make_unique<dWriteGlyphRasterizer>();
     }
 
 } // namespace H3FontExtension

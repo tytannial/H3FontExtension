@@ -1,7 +1,7 @@
 //===----------------------------------------------------------------------===//
 // 布局核心算法（模板，与游戏字体解耦）
 //
-// 生产环境由 TextLayout.cpp 注入基于 ExtFont 的测宽与颜色解析实现；
+// 生产环境由 TextLayout.cpp 注入基于 extFont 的测宽与颜色解析实现；
 // 测试通过注入固定实现直接验证拆行与颜色码解析逻辑。
 //===----------------------------------------------------------------------===//
 
@@ -279,7 +279,7 @@ namespace H3FontExtension
      * @param spec [out] 解析结果
      * @return 解析是否成功（DEF 名非空）
      */
-    inline bool parseInlineImageTag(const char* code, std::size_t len, InlineImageSpec& spec)
+    inline bool parseInlineImageTag(const char* code, std::size_t len, inlineImageSpec& spec)
     {
         if (len < 2 || code[0] != '>')
             return false;
@@ -360,11 +360,11 @@ namespace H3FontExtension
         if (findEmlAttr(attrs, attrsLen, "valign", 6, value, valueLen))
         {
             if (valueLen == 3 && equalsIgnoreCaseAscii(value, "top", 3))
-                spec.valign = ImageVAlign::Top;
+                spec.valign = imageVAlign::Top;
             else if (valueLen == 6 && equalsIgnoreCaseAscii(value, "bottom", 6))
-                spec.valign = ImageVAlign::Bottom;
+                spec.valign = imageVAlign::Bottom;
             else
-                spec.valign = ImageVAlign::Middle;
+                spec.valign = imageVAlign::Middle;
         }
 
         return true;
@@ -377,7 +377,7 @@ namespace H3FontExtension
      *   - {~ColorName} / {~#RRGGBB} / {~RRGGBBAA}  颜色标签
      *   - {~text color=... align=...}              EML 复合标签
      *   - {~>defname[:group:frame] ...}            EML 内嵌 DEF 图片标签
-     *     通过 imageWidth 注入实现计算占位宽度，回调收到 TokenType::IMAGE
+     *     通过 imageWidth 注入实现计算占位宽度，回调收到 tokenType::IMAGE
      *   - { / }                                    高亮切换（{ 进入高亮，} 恢复默认）
      *
      * 这些控制字符在遍历中被跳过，回调只接收实际可见字符与图片 token。
@@ -385,7 +385,7 @@ namespace H3FontExtension
      * @param widthOf   单字符测宽实现
      * @param imageWidth 图片度量实现：imageWidth(code, len, out)（code 以 '>' 起始，失败返回 false）
      * @param szText    输入文本（以 '\0' 结尾）
-     * @param fn        回调：fn(TokenType type, int width, int charBytes, const char* code, std::size_t codeLen) -> bool
+     * @param fn        回调：fn(tokenType type, int width, int charBytes, const char* code, std::size_t codeLen) -> bool
      *                  图片 token 的 code/codeLen 为标签内容（'>' 起始），其他 token 为 nullptr/0；
      *                  返回 false 可提前终止遍历（图片 token 中断时会先消费 '}' 再返回）
      * @return          遍历结束时的指针位置（调用方可用于恢复 szText 推进）
@@ -413,12 +413,12 @@ namespace H3FontExtension
                     if (codeLen > 0 && tagStart[2] == '>')
                     {
                         // 内嵌图片：宽度按占位计算，交回调处理（不可分割 token）
-                        ImageTokenMetrics info;
+                        imageTokenMetrics info;
                         if (imageWidth(tagStart + 2, codeLen, info))
                         {
                             const int charBytes = static_cast<int>((*szText == '}') ? (szText - tagStart + 1)
                                                                                      : (szText - tagStart));
-                            if (!fn(TokenType::IMAGE, info.width, charBytes, tagStart + 2, codeLen))
+                            if (!fn(tokenType::IMAGE, info.width, charBytes, tagStart + 2, codeLen))
                             {
                                 // 回调要求中断（如块级图片独立成词）：先消费 '}' 再返回
                                 if (*szText == '}')
@@ -439,7 +439,7 @@ namespace H3FontExtension
             // -------- 换行 --------
             if (code == '\n')
             {
-                if (!fn(TokenType::NEWLINE, 0, 1, nullptr, 0))
+                if (!fn(tokenType::NEWLINE, 0, 1, nullptr, 0))
                     return szText;
                 ++szText;
                 continue;
@@ -449,7 +449,7 @@ namespace H3FontExtension
             if (code == ' ')
             {
                 const int spaceW = widthOf(L' ');
-                if (!fn(TokenType::SPACE, spaceW, 1, nullptr, 0))
+                if (!fn(tokenType::SPACE, spaceW, 1, nullptr, 0))
                     return szText;
                 ++szText;
                 continue;
@@ -460,7 +460,7 @@ namespace H3FontExtension
             {
                 const wchar_t wch = (wchar_t)code;
                 const int charW = widthOf(wch);
-                if (!fn(TokenType::SINGLE_BYTE, charW, 1, nullptr, 0))
+                if (!fn(tokenType::SINGLE_BYTE, charW, 1, nullptr, 0))
                     return szText;
                 ++szText;
                 continue;
@@ -470,9 +470,9 @@ namespace H3FontExtension
             uint8_t nc = static_cast<uint8_t>(*(szText + 1));
             if (isDBCSLeadByte(code, nc))
             {
-                const wchar_t wch = ExtFont::GbkToWchar(code, nc);
+                const wchar_t wch = extFont::GbkToWchar(code, nc);
                 const int charW = widthOf(wch);
-                if (!fn(TokenType::DOUBLE_BYTE, charW, 2, nullptr, 0))
+                if (!fn(tokenType::DOUBLE_BYTE, charW, 2, nullptr, 0))
                     return szText;
                 szText += 2;
             }
@@ -575,10 +575,10 @@ namespace H3FontExtension
     }
 
     /**
-     * @brief 将一行原始文本（含颜色码）预处理为 CleanLine
+     * @brief 将一行原始文本（含颜色码）预处理为 cleanLine
      *
      * 剥离所有颜色控制字符 {~...} / { / }，生成纯可见字符序列，
-     * 同时将颜色变更信息记录为 ColorStop 列表、内嵌图片记录为 ImageAnchor 列表。
+     * 同时将颜色变更信息记录为 colorStop 列表、内嵌图片记录为 imageAnchor 列表。
      *
      * @param widthOf       字体（用于测量每个字符的步进宽度）
      * @param resolveColor   颜色解析实现
@@ -593,7 +593,7 @@ namespace H3FontExtension
      */
     template<typename WidthOf, typename ColorResolver, typename ImageCollector>
     void preprocessLine(const WidthOf& widthOf, const ColorResolver& resolveColor, const ImageCollector& collectImage,
-        bool colorEnabled, const TextLineStruct& src, DWORD default_color, DWORD highlight_color, bool is32bit, CleanLine& dst)
+        bool colorEnabled, const textLineStruct& src, DWORD default_color, DWORD highlight_color, bool is32bit, cleanLine& dst)
     {
         dst.line_width = src.line_width;
         dst.text.clear();
@@ -648,7 +648,7 @@ namespace H3FontExtension
                     // 内嵌图片标签 {~>...}：记录锚点，不产生字符、不改变颜色状态
                     if (codeLen > 0 && raw[codeStart] == '>')
                     {
-                        ImageAnchor anchor;
+                        imageAnchor anchor;
                         anchor.bytePos = dst.text.size();
                         if (collectImage(raw.data() + codeStart, codeLen, anchor))
                             dst.images.push_back(std::move(anchor));
@@ -720,7 +720,7 @@ namespace H3FontExtension
                         dst.text.push_back(raw[i]);
                         dst.text.push_back(raw[i + 1]);
                         dst.advances.push_back(static_cast<uint16_t>(
-                            widthOf(ExtFont::GbkToWchar(code, nextCode))));
+                            widthOf(extFont::GbkToWchar(code, nextCode))));
                         i += 2;
                         continue;
                     }
@@ -752,7 +752,7 @@ namespace H3FontExtension
      */
     template<typename WidthOf, typename ImageWidth>
     void splitTextIntoLines(const WidthOf& widthOf, const ImageWidth& imageWidth, bool colorEnabled, LPCSTR szText,
-        const int iBoxWidth, std::vector<TextLineStruct>& lines)
+        const int iBoxWidth, std::vector<textLineStruct>& lines)
     {
         if (!*szText)
             return;
@@ -847,14 +847,14 @@ namespace H3FontExtension
 
             // realEnd 指向第一个 Space/Newline（触发停止处），或 '\0'
             const char* realEnd = forEachVisibleChar(widthOf, imageWidth, szText,
-                [&](TokenType type, int width, int /*charBytes*/, const char* code, std::size_t codeLen)
+                [&](tokenType type, int width, int /*charBytes*/, const char* code, std::size_t codeLen)
                 {
-                    if (type == TokenType::SPACE || type == TokenType::NEWLINE)
+                    if (type == tokenType::SPACE || type == tokenType::NEWLINE)
                         return false;
 
-                    if (type == TokenType::IMAGE)
+                    if (type == tokenType::IMAGE)
                     {
-                        ImageTokenMetrics info;
+                        imageTokenMetrics info;
                         if (imageWidth(code, codeLen, info) && info.isBlock)
                         {
                             // 块级图片：中断取词（图片前的片段作为独立词先处理）
@@ -957,7 +957,7 @@ namespace H3FontExtension
                                 if (isImage)
                                 {
                                     // 图片为不可分割单元：放不下先换行，再整体输出
-                                    ImageTokenMetrics info;
+                                    imageTokenMetrics info;
                                     const int imgW = imageWidth(tagStart + 2,
                                         static_cast<std::size_t>(p - tagStart - 2), info) ? info.width : 0;
                                     if (line_width + imgW > iBoxWidth && line_width > 0)
@@ -996,7 +996,7 @@ namespace H3FontExtension
                             const uint8_t nextCode = (p + 1 < realEnd) ? static_cast<uint8_t>(*(p + 1)) : 0;
                             if (isDBCSLeadByte(code, nextCode))
                             {
-                                charW = widthOf(ExtFont::GbkToWchar(code, nextCode));
+                                charW = widthOf(extFont::GbkToWchar(code, nextCode));
                                 charBytes = 2;
                             }
                             else

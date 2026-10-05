@@ -26,7 +26,7 @@ namespace H3FontExtension
      * 字形缓存仅保存 alpha 通道（1 字节/像素）：绘制时前景色来自
      * 调色板，字形自身的 RGB 不参与混合，只用作透明度掩膜。
      */
-    class ExtFont
+    class extFont
     {
     public:
         // ---- 字体度量（配置，绘制逻辑直接读取） ----
@@ -51,7 +51,7 @@ namespace H3FontExtension
         /** @brief 该字符是否走原版 ASCII 位图路径（开关开启且为可打印 ASCII） */
         bool UsesOriginalAscii(wchar_t ch) const { return original_ascii && ch >= 0x20 && ch <= 0x7E; }
 
-        ExtFont() = default;
+        extFont() = default;
 
         /**
          * @brief 构造并加载系统字体
@@ -67,17 +67,17 @@ namespace H3FontExtension
          * @param bDrawShadow   是否绘制阴影
          * @param bOriginalAscii ASCII 字符是否使用原版 .fnt 位图字体
          */
-        ExtFont(const char* lpFileName, int iHeight, int iWidth, bool bBold, bool bAntiAlias,
+        extFont(const char* lpFileName, int iHeight, int iWidth, bool bBold, bool bAntiAlias,
             int iMarginLeft, int iMarginRight, int iMarginBottom, int iLineSpacing, bool bDrawShadow,
             bool bOriginalAscii);
 
-        ~ExtFont() = default;
+        ~extFont() = default;
 
         // 禁止拷贝（缓存与后端资源不可浅拷贝），允许移动
-        ExtFont(const ExtFont&) = delete;
-        ExtFont& operator=(const ExtFont&) = delete;
-        ExtFont(ExtFont&& other) noexcept = default;
-        ExtFont& operator=(ExtFont&& other) noexcept = default;
+        extFont(const extFont&) = delete;
+        extFont& operator=(const extFont&) = delete;
+        extFont(extFont&& other) noexcept = default;
+        extFont& operator=(extFont&& other) noexcept = default;
 
         /**
          * @brief 加载系统字体并初始化字形取模后端
@@ -130,7 +130,7 @@ namespace H3FontExtension
          * 按固定大小分片分配（每片 1 MB），地址稳定、摊销分配开销，
          * 避免每个字形单独堆分配导致的内存碎片。
          */
-        class GlyphPool
+        class glyphPool
         {
         public:
             void Init(std::size_t glyphBytes) { glyph_bytes = glyphBytes; }
@@ -148,8 +148,8 @@ namespace H3FontExtension
             std::size_t glyph_bytes = 0;
         };
 
-        std::unique_ptr<IGlyphRasterizer> rasterizer; ///< 字形取模后端（DirectWrite/GDI）
-        GlyphPool                         pool;       ///< 字形位图分配器
+        std::unique_ptr<iGlyphRasterizer> rasterizer; ///< 字形取模后端（DirectWrite/GDI）
+        glyphPool                         pool;       ///< 字形位图分配器
         std::unique_ptr<uint8_t*[]>       glyph_cache;  ///< 64K 字形指针表（nullptr = 未缓存）
         std::unique_ptr<uint8_t*[]>       shadow_cache; ///< 64K 阴影掩膜指针表（nullptr = 未生成）
         std::unique_ptr<int16_t[]>        width_cache;  ///< 64K 字符宽度表（0 = 未测量）

@@ -13,12 +13,12 @@
 namespace H3FontExtension
 {
     /** @brief GDI 字形光栅化后端 */
-    class GdiGlyphRasterizer final : public IGlyphRasterizer
+    class gdiGlyphRasterizer final : public iGlyphRasterizer
     {
     public:
-        ~GdiGlyphRasterizer() override { Release(); }
+        ~gdiGlyphRasterizer() override { Release(); }
 
-        bool Initialize(const GlyphRasterizerConfig& config) override;
+        bool Initialize(const glyphRasterizerConfig& config) override;
         bool RenderGlyph(wchar_t ch, uint8_t* outAlpha) override;
         int GetAdvanceWidth(wchar_t ch) override;
 
@@ -41,7 +41,7 @@ namespace H3FontExtension
         int margin_right = 0;          ///< 右边距
     };
 
-    HFONT GdiGlyphRasterizer::CreateGdiFont(const char* fontName, int heightPx, int weight, DWORD quality)
+    HFONT gdiGlyphRasterizer::CreateGdiFont(const char* fontName, int heightPx, int weight, DWORD quality)
     {
         // lfHeight 负值 = 字符高度（像素），不包含行间距
         HFONT font = ::CreateFontA(-heightPx, 0, 0, 0, weight,
@@ -60,7 +60,7 @@ namespace H3FontExtension
         return font;
     }
 
-    bool GdiGlyphRasterizer::Initialize(const GlyphRasterizerConfig& config)
+    bool gdiGlyphRasterizer::Initialize(const glyphRasterizerConfig& config)
     {
         glyph_width = config.buffer_width;
         effective_height = config.buffer_height;
@@ -107,7 +107,7 @@ namespace H3FontExtension
         return true;
     }
 
-    bool GdiGlyphRasterizer::RenderGlyph(wchar_t ch, uint8_t* outAlpha)
+    bool gdiGlyphRasterizer::RenderGlyph(wchar_t ch, uint8_t* outAlpha)
     {
         if (!hdc_glyph || !glyph_bits || !outAlpha)
             return false;
@@ -132,7 +132,7 @@ namespace H3FontExtension
         return true;
     }
 
-    int GdiGlyphRasterizer::GetAdvanceWidth(wchar_t ch)
+    int gdiGlyphRasterizer::GetAdvanceWidth(wchar_t ch)
     {
         if (!hdc_glyph)
             return glyph_width; // 回退
@@ -142,7 +142,7 @@ namespace H3FontExtension
         return sz.cx + margin_left + margin_right;
     }
 
-    void GdiGlyphRasterizer::Release()
+    void gdiGlyphRasterizer::Release()
     {
         if (hdc_glyph)
         {
@@ -184,9 +184,9 @@ namespace H3FontExtension
         }
     }
 
-    std::unique_ptr<IGlyphRasterizer> createGdiGlyphRasterizer()
+    std::unique_ptr<iGlyphRasterizer> createGdiGlyphRasterizer()
     {
-        return std::make_unique<GdiGlyphRasterizer>();
+        return std::make_unique<gdiGlyphRasterizer>();
     }
 
 } // namespace H3FontExtension

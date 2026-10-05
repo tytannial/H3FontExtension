@@ -1,5 +1,5 @@
 //===----------------------------------------------------------------------===//
-// ExtFont：扩展字库实现（字形取模后端封装 + 缓存）
+// extFont：扩展字库实现（字形取模后端封装 + 缓存）
 //===----------------------------------------------------------------------===//
 
 #include "ExtFont.h"
@@ -28,7 +28,7 @@ namespace H3FontExtension
      */
     static uint8_t gGbkCharTable[0x10000];
 
-    void ExtFont::InitGbkTables()
+    void extFont::InitGbkTables()
     {
         ::memset(gGbkCharTable, 0, sizeof(gGbkCharTable));
 
@@ -53,7 +53,7 @@ namespace H3FontExtension
         }
     }
 
-    wchar_t ExtFont::GbkToWchar(uint8_t section, uint8_t position)
+    wchar_t extFont::GbkToWchar(uint8_t section, uint8_t position)
     {
         wchar_t& cached = gGbkWideTable[(section << 8) | position];
         if (cached)
@@ -67,12 +67,12 @@ namespace H3FontExtension
         return cached;
     }
 
-    bool ExtFont::IsGbkChar(wchar_t wch)
+    bool extFont::IsGbkChar(wchar_t wch)
     {
         return gGbkCharTable[wch] != 0;
     }
 
-    uint8_t* ExtFont::GlyphPool::Allocate(std::size_t count)
+    uint8_t* extFont::glyphPool::Allocate(std::size_t count)
     {
         if (glyph_bytes == 0 || count == 0)
             return nullptr;
@@ -90,7 +90,7 @@ namespace H3FontExtension
         return result;
     }
 
-    ExtFont::ExtFont(const char* lpFileName, int iHeight, int iWidth, bool bBold, bool bAntiAlias,
+    extFont::extFont(const char* lpFileName, int iHeight, int iWidth, bool bBold, bool bAntiAlias,
         int iMarginLeft, int iMarginRight, int iMarginBottom, int iLineSpacing, bool bDrawShadow,
         bool bOriginalAscii)
     {
@@ -98,7 +98,7 @@ namespace H3FontExtension
             iMarginLeft, iMarginRight, iMarginBottom, iLineSpacing, bDrawShadow, bOriginalAscii);
     }
 
-    bool ExtFont::Load(const char* fontName, int iHeight, int iWidth, bool bBold, bool bAntiAlias,
+    bool extFont::Load(const char* fontName, int iHeight, int iWidth, bool bBold, bool bAntiAlias,
         int iMarginLeft, int iMarginRight, int iMarginBottom, int iLineSpacing, bool bDrawShadow,
         bool bOriginalAscii)
     {
@@ -117,7 +117,7 @@ namespace H3FontExtension
         const int bufferWidth = glyph_width;
         const int bufferHeight = iHeight + iMarginBottom;
 
-        GlyphRasterizerConfig config;
+        glyphRasterizerConfig config;
         config.font_name = fontName;
         config.height_px = iHeight;
         config.bold = bBold;
@@ -160,7 +160,7 @@ namespace H3FontExtension
         return true;
     }
 
-    const uint8_t* ExtFont::GetGlyphAlpha(wchar_t ch)
+    const uint8_t* extFont::GetGlyphAlpha(wchar_t ch)
     {
         if (!rasterizer || !glyph_cache)
             return nullptr;
@@ -180,7 +180,7 @@ namespace H3FontExtension
         return slot;
     }
 
-    int ExtFont::GetAdvanceWidth(wchar_t ch)
+    int extFont::GetAdvanceWidth(wchar_t ch)
     {
         if (!rasterizer || !width_cache)
             return glyph_width; // 回退
@@ -194,7 +194,7 @@ namespace H3FontExtension
         return w;
     }
 
-    const uint8_t* ExtFont::GetGlyphShadow(wchar_t ch)
+    const uint8_t* extFont::GetGlyphShadow(wchar_t ch)
     {
         if (!rasterizer || !shadow_cache || !draw_shadow)
             return nullptr;

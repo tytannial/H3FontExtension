@@ -93,9 +93,9 @@ namespace
      */
     struct test_images
     {
-        bool operator()(const char* code, std::size_t len, ImageTokenMetrics& out) const
+        bool operator()(const char* code, std::size_t len, imageTokenMetrics& out) const
         {
-            InlineImageSpec spec;
+            inlineImageSpec spec;
             if (!parseInlineImageTag(code, len, spec) || spec.defName != "img")
                 return false;
 
@@ -105,9 +105,9 @@ namespace
             return true;
         }
 
-        bool operator()(const char* code, std::size_t len, ImageAnchor& anchor) const
+        bool operator()(const char* code, std::size_t len, imageAnchor& anchor) const
         {
-            InlineImageSpec spec;
+            inlineImageSpec spec;
             if (!parseInlineImageTag(code, len, spec) || spec.defName != "img")
                 return false;
 
@@ -159,11 +159,11 @@ namespace
 
     void testGbkTables()
     {
-        ExtFont::InitGbkTables();
+        extFont::InitGbkTables();
 
-        CHECK(ExtFont::IsGbkChar(L'A'));
-        CHECK(ExtFont::IsGbkChar(L'中'));
-        CHECK(!ExtFont::IsGbkChar(L'\uD55C')); // 韩文音节不在 GBK
+        CHECK(extFont::IsGbkChar(L'A'));
+        CHECK(extFont::IsGbkChar(L'中'));
+        CHECK(!extFont::IsGbkChar(L'\uD55C')); // 韩文音节不在 GBK
 
         // GBK 编码往返：L'中' → WideCharToMultiByte 反查字节 → GbkToWchar 还原
         char gbk[2] = {};
@@ -172,7 +172,7 @@ namespace
         CHECK(len == 2);
         if (len == 2)
         {
-            const wchar_t back = ExtFont::GbkToWchar(
+            const wchar_t back = extFont::GbkToWchar(
                 static_cast<uint8_t>(gbk[0]), static_cast<uint8_t>(gbk[1]));
             CHECK(back == wch);
         }
@@ -181,7 +181,7 @@ namespace
     void testSplitWords()
     {
         // "ab cd"：box=4 → "ab" 与 "cd" 分两行（空格不落行首）
-        std::vector<TextLineStruct> lines;
+        std::vector<textLineStruct> lines;
         splitTextIntoLines(test_width{}, test_images{}, true, "ab cd", 4, lines);
         CHECK(lines.size() == 2);
         if (lines.size() == 2)
@@ -195,7 +195,7 @@ namespace
     {
         // 三个汉字（各 2px），box=4 → 每行两个 / 一个，超宽词逐字符拆行
         const char text[] = "\xD6\xD0\xCE\xC4\xD7\xD6"; // 中文字（GBK）
-        std::vector<TextLineStruct> lines;
+        std::vector<textLineStruct> lines;
         splitTextIntoLines(test_width{}, test_images{}, true, text, 4, lines);
         CHECK(lines.size() == 2);
         if (lines.size() == 2)
@@ -209,7 +209,7 @@ namespace
     {
         // 英文词 + 空格 + 超长中文串（超宽词）：第一行继续填满，而非 "ERA" 独占一行
         const char text[] = "ERA 3\xD6\xD0\xCE\xC4\xB2\xE2\xCA\xD4\xCE\xC4\xB1\xBE"; // "ERA 3中文测试文本"
-        std::vector<TextLineStruct> lines;
+        std::vector<textLineStruct> lines;
         splitTextIntoLines(test_width{}, test_images{}, true, text, 8, lines);
         CHECK(lines.size() == 3);
         if (lines.size() == 3)
@@ -222,7 +222,7 @@ namespace
 
     void testSplitExplicitNewline()
     {
-        std::vector<TextLineStruct> lines;
+        std::vector<textLineStruct> lines;
         splitTextIntoLines(test_width{}, test_images{}, true, "a\nb", 10, lines);
         CHECK(lines.size() == 2);
         if (lines.size() == 2)
@@ -235,7 +235,7 @@ namespace
     void testSplitColorCodeWidth()
     {
         // 颜色码不参与宽度："{~red}ab" 宽 2，且原始标记保留在行缓冲中
-        std::vector<TextLineStruct> lines;
+        std::vector<textLineStruct> lines;
         splitTextIntoLines(test_width{}, test_images{}, true, "{~red}ab", 10, lines);
         CHECK(lines.size() == 1);
         if (lines.size() == 1)
@@ -247,11 +247,11 @@ namespace
 
     void testPreprocessColors()
     {
-        TextLineStruct src;
+        textLineStruct src;
         src.text = "a{~red}b}c";
         src.line_width = 3;
 
-        CleanLine clean;
+        cleanLine clean;
         preprocessLine(test_width{}, test_colors{}, test_images{}, true, src, 0x00111111, 0x00222222, true, clean);
 
         CHECK(clean.text == "abc");
@@ -268,11 +268,11 @@ namespace
     void testColorDisabled()
     {
         // 颜色功能关闭：{~red} 等同高亮 {，使用高亮色
-        TextLineStruct src;
+        textLineStruct src;
         src.text = "{~red}a";
         src.line_width = 1;
 
-        CleanLine clean;
+        cleanLine clean;
         preprocessLine(test_width{}, test_colors{}, test_images{}, false, src, 0x00111111, 0x00222222, true, clean);
 
         CHECK(clean.text == "a");
@@ -332,22 +332,22 @@ namespace
         CHECK(parseEmlAlign("red align=right", 15) == font::RIGHT_JUSTIFIED);
         CHECK(parseEmlAlign("red", 3) == -1);
 
-        // 行首对齐标签：写入 CleanLine.align 并从纯净文本中剥离
-        TextLineStruct src;
+        // 行首对齐标签：写入 cleanLine.align 并从纯净文本中剥离
+        textLineStruct src;
         src.text = "{~text align=center}ab";
         src.line_width = 2;
 
-        CleanLine clean;
+        cleanLine clean;
         preprocessLine(test_width{}, test_colors_eml{}, test_images{}, true, src, 0x00111111, 0x00222222, true, clean);
         CHECK(clean.text == "ab");
         CHECK(clean.align == font::CENTER_JUSTIFIED);
 
         // 色名 + align 属性：颜色与对齐同时解析
-        TextLineStruct src2;
+        textLineStruct src2;
         src2.text = "{~red align=right}ab";
         src2.line_width = 2;
 
-        CleanLine clean2;
+        cleanLine clean2;
         preprocessLine(test_width{}, test_colors_eml{}, test_images{}, true, src2, 0x00111111, 0x00222222, true, clean2);
         CHECK(clean2.text == "ab");
         CHECK(clean2.align == font::RIGHT_JUSTIFIED);
@@ -356,11 +356,11 @@ namespace
             CHECK(clean2.stops[0].color == 0x00FF0000);
 
         // 行中间的对齐标签不影响本行（ERA 行首块语义）
-        TextLineStruct src3;
+        textLineStruct src3;
         src3.text = "ab{~text align=right}cd";
         src3.line_width = 4;
 
-        CleanLine clean3;
+        cleanLine clean3;
         preprocessLine(test_width{}, test_colors_eml{}, test_images{}, true, src3, 0x00111111, 0x00222222, true, clean3);
         CHECK(clean3.text == "abcd");
         CHECK(clean3.align == -1);
@@ -369,7 +369,7 @@ namespace
     void testAlignInherit()
     {
         // 自动折行时行对齐状态继承到下一行（以标签形式注入、不占宽度）
-        std::vector<TextLineStruct> lines;
+        std::vector<textLineStruct> lines;
         splitTextIntoLines(test_width{}, test_images{}, true, "{~text align=center}aaaa bbbb", 6, lines);
         CHECK(lines.size() == 2);
         if (lines.size() == 2)
@@ -422,7 +422,7 @@ namespace
     void testEmlTagSkipping()
     {
         // EML 复合标签含空格，必须整体跳过（不能把属性文本当作可见字符）
-        std::vector<TextLineStruct> lines;
+        std::vector<textLineStruct> lines;
         splitTextIntoLines(test_width{}, test_images{}, true, "{~text color=Red}ab", 10, lines);
         CHECK(lines.size() == 1);
         if (lines.size() == 1)
@@ -443,11 +443,11 @@ namespace
 
     void testPreprocessEml()
     {
-        TextLineStruct src;
+        textLineStruct src;
         src.text = "{~text color=#00FF00}x";
         src.line_width = 1;
 
-        CleanLine clean;
+        cleanLine clean;
         preprocessLine(test_width{}, test_colors_eml{}, test_images{}, true, src, 0x00111111, 0x00222222, true, clean);
 
         CHECK(clean.text == "x");
@@ -473,13 +473,13 @@ namespace
 
     void testParseInlineImageTag()
     {
-        InlineImageSpec spec;
+        inlineImageSpec spec;
 
         // 基本：仅 DEF 名
         CHECK(parseInlineImageTag(">img", 4, spec));
         CHECK(spec.defName == "img" && spec.group == 0 && spec.frame == 0);
         CHECK(!spec.isBlock && !spec.mirror);
-        CHECK(spec.valign == ImageVAlign::Middle);
+        CHECK(spec.valign == imageVAlign::Middle);
 
         // 单参数 = frame
         CHECK(parseInlineImageTag(">img:3", 6, spec));
@@ -498,12 +498,12 @@ namespace
         CHECK(parseInlineImageTag(full, sizeof(full) - 1, spec));
         CHECK(spec.group == 2 && spec.frame == 5);
         CHECK(spec.isBlock && spec.mirror);
-        CHECK(spec.valign == ImageVAlign::Bottom);
+        CHECK(spec.valign == imageVAlign::Bottom);
         CHECK(spec.fromY == 1 && spec.sliceHeight == 8 && spec.offsetY == 2);
 
         // valign 大小写不敏感
         const char top[] = ">img valign=TOP";
-        CHECK(parseInlineImageTag(top, sizeof(top) - 1, spec) && spec.valign == ImageVAlign::Top);
+        CHECK(parseInlineImageTag(top, sizeof(top) - 1, spec) && spec.valign == imageVAlign::Top);
 
         // 非法输入
         CHECK(!parseInlineImageTag(">", 1, spec));
@@ -525,7 +525,7 @@ namespace
     void testImageLayout()
     {
         // 图片占位宽度计入行宽：a(1) + img(4) + b(1) = 6
-        std::vector<TextLineStruct> lines;
+        std::vector<textLineStruct> lines;
         splitTextIntoLines(test_width{}, test_images{}, true, "a{~>img}b", 10, lines);
         CHECK(lines.size() == 1);
         if (lines.size() == 1)
@@ -545,11 +545,11 @@ namespace
         }
 
         // 预处理：图片生成锚点且不产生可见字符
-        TextLineStruct src;
+        textLineStruct src;
         src.text = "{~>img}a";
         src.line_width = 5;
 
-        CleanLine clean;
+        cleanLine clean;
         preprocessLine(test_width{}, test_colors_eml{}, test_images{}, true, src, 0x00111111, 0x00222222, true, clean);
         CHECK(clean.text == "a");
         CHECK(clean.images.size() == 1);
@@ -560,11 +560,11 @@ namespace
         }
 
         // 未知 DEF 解析失败：零宽跳过且不产生锚点
-        TextLineStruct src2;
+        textLineStruct src2;
         src2.text = "{~>unknown}a";
         src2.line_width = 1;
 
-        CleanLine clean2;
+        cleanLine clean2;
         preprocessLine(test_width{}, test_colors_eml{}, test_images{}, true, src2, 0x00111111, 0x00222222, true, clean2);
         CHECK(clean2.text == "a");
         CHECK(clean2.images.empty());
@@ -573,7 +573,7 @@ namespace
     void testBlockImageLayout()
     {
         // 空格分隔：abc / 图片行 / 额外占位行 / def（测试实现固定块级占 2 行）
-        std::vector<TextLineStruct> lines;
+        std::vector<textLineStruct> lines;
         splitTextIntoLines(test_width{}, test_images{}, true, "abc {~>img block} def", 30, lines);
         CHECK(lines.size() == 4);
         if (lines.size() == 4)

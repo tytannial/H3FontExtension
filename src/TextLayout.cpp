@@ -24,7 +24,7 @@ namespace H3FontExtension
     bool gTextColorEnabled = true;
 
     /** @brief 命名颜色映射表（从配置文件加载；仅在布局缓存未命中的拆行/预处理阶段查询） */
-    std::unordered_map<std::string, NamedColor> gTextColorMap;
+    std::unordered_map<std::string, namedColor> gTextColorMap;
 
     /** @brief 文本框最小宽度限制 */
     int gBoxWidthMin = 0;
@@ -95,9 +95,9 @@ namespace H3FontExtension
      *
      * 原版 ASCII 模式下可打印 ASCII（0x20-0x7E）的宽度取自游戏字体的
      * 间距表（leftMargin + span + rightMargin），与原版位图绘制一致；
-     * 其余字符（GBK 汉字或全 GDI 模式的 ASCII）走 ExtFont 的 GDI 测量缓存。
+     * 其余字符（GBK 汉字或全 GDI 模式的 ASCII）走 extFont 的 GDI 测量缓存。
      */
-    static inline int charWidthPx(const H3FontExt* pFont, wchar_t ch)
+    static inline int charWidthPx(const fontExt* pFont, wchar_t ch)
     {
         if (pFont->ext_data->UsesOriginalAscii(ch))
         {
@@ -108,10 +108,10 @@ namespace H3FontExtension
     }
 
 
-    /** @brief 布局核心的生产测宽实现（绑定 H3FontExt 字形/间距表） */
+    /** @brief 布局核心的生产测宽实现（绑定 fontExt 字形/间距表） */
     struct font_width
     {
-        const H3FontExt* font;
+        const fontExt* font;
         int operator()(wchar_t ch) const { return charWidthPx(font, ch); }
     };
 
@@ -179,9 +179,9 @@ namespace H3FontExtension
      *
      * @return 解析或资源加载失败返回 false（调用方按零宽跳过）
      */
-    static bool prepareImageAnchor(const H3FontExt* pFont, const char* code, std::size_t len, ImageAnchor& anchor)
+    static bool prepareImageAnchor(const fontExt* pFont, const char* code, std::size_t len, imageAnchor& anchor)
     {
-        InlineImageSpec spec;
+        inlineImageSpec spec;
         if (!parseInlineImageTag(code, len, spec))
             return false;
 
@@ -217,9 +217,9 @@ namespace H3FontExtension
             int offY = 0;
             switch (spec.valign)
             {
-            case ImageVAlign::Bottom: offY = numLines * fontHeight - sliceTotalH; break;
-            case ImageVAlign::Middle: offY = (numLines * fontHeight - sliceTotalH) / 2; break;
-            case ImageVAlign::Top:
+            case imageVAlign::Bottom: offY = numLines * fontHeight - sliceTotalH; break;
+            case imageVAlign::Middle: offY = (numLines * fontHeight - sliceTotalH) / 2; break;
+            case imageVAlign::Top:
             default:                  offY = 0; break;
             }
             if (spec.hasOffsetY)
@@ -244,11 +244,11 @@ namespace H3FontExtension
     /** @brief 生产图片度量实现（供折行/测量使用） */
     struct def_image_metrics
     {
-        const H3FontExt* font;
+        const fontExt* font;
 
-        bool operator()(const char* code, std::size_t len, ImageTokenMetrics& out) const
+        bool operator()(const char* code, std::size_t len, imageTokenMetrics& out) const
         {
-            ImageAnchor anchor;
+            imageAnchor anchor;
             if (!prepareImageAnchor(font, code, len, anchor))
                 return false;
 
@@ -262,9 +262,9 @@ namespace H3FontExtension
     /** @brief 生产图片锚点收集实现（供预处理阶段使用） */
     struct def_image_collector
     {
-        const H3FontExt* font;
+        const fontExt* font;
 
-        bool operator()(const char* code, std::size_t len, ImageAnchor& anchor) const
+        bool operator()(const char* code, std::size_t len, imageAnchor& anchor) const
         {
             return prepareImageAnchor(font, code, len, anchor);
         }
@@ -278,20 +278,20 @@ namespace H3FontExtension
     // 键为 (文本内容 + 拆行宽度 + 字体 + 颜色 + 色深)，覆盖所有影响输出的输入。
 
     /** @brief 布局缓存条目 */
-    struct LayoutEntry
+    struct layoutEntry
     {
         uint64_t hash = 0;             ///< 文本 FNV-1a 哈希（0 = 空槽位）
         std::string text;              ///< 原始文本（精确比较，防哈希碰撞误命中）
-        ExtFont* font = nullptr;       ///< 扩展字库
+        extFont* font = nullptr;       ///< 扩展字库
         int box_width = 0;              ///< 拆行宽度
         DWORD default_color = 0;        ///< 默认颜色（当前色深格式）
         DWORD highlight_color = 0;      ///< 高亮颜色
         bool is32bit = false;          ///< 创建时的色深
-        std::vector<CleanLine> lines;  ///< 预处理结果
+        std::vector<cleanLine> lines;  ///< 预处理结果
     };
 
     static constexpr std::size_t LayoutCacheSize = 128;
-    static LayoutEntry g_LayoutCache[LayoutCacheSize];
+    static layoutEntry g_LayoutCache[LayoutCacheSize];
 
     /** @brief FNV-1a 64 位字符串哈希 */
     static uint64_t fnv1aHash(const char* s)
@@ -352,12 +352,12 @@ namespace H3FontExtension
     /**
      * @brief 获取文本的预处理布局（缓存命中则零解析，未命中则构建并填充缓存）
      */
-    const std::vector<CleanLine>& getOrCreateLayout(H3FontExt* pFont, LPCSTR szText, int iBoxWidth,
+    const std::vector<cleanLine>& getOrCreateLayout(fontExt* pFont, LPCSTR szText, int iBoxWidth,
         DWORD default_color, DWORD highlight_color, bool is32bit)
     {
         auto* extFont = pFont->ext_data;
         const uint64_t hash = fnv1aHash(szText);
-        LayoutEntry& slot = g_LayoutCache[hash % LayoutCacheSize];
+        layoutEntry& slot = g_LayoutCache[hash % LayoutCacheSize];
 
         if (slot.hash == hash
             && slot.font == extFont
@@ -380,7 +380,7 @@ namespace H3FontExtension
         slot.is32bit = is32bit;
 
         // 函数级复用缓冲（跨调用保留容量，避免每帧堆分配；不与其他入口共享）
-        static std::vector<TextLineStruct> scratch;
+        static std::vector<textLineStruct> scratch;
         scratch.clear();
         splitTextIntoLines(font_width{pFont}, def_image_metrics{pFont}, gTextColorEnabled, szText, iBoxWidth, scratch);
 
@@ -399,18 +399,18 @@ namespace H3FontExtension
     //
     // 以下函数是对游戏引擎原始字体接口的 Hook 替换。
     // 签名与原始函数一致（__stdcall，首个参数为 HiHook*），
-    // 内部使用 H3FontExt 扩展字体实现中文支持。
+    // 内部使用 fontExt 扩展字体实现中文支持。
 
     // ---- 测量结果缓存 ----
     // 输入框绘制、对话框尺寸计算会频繁调用测量类 Hook；
     // 文本不变时直接复用结果，避免重复遍历解析。
 
     /** @brief 测量缓存条目 */
-    struct MeasureCacheEntry
+    struct measureCacheEntry
     {
         uint64_t hash = 0;             ///< 文本 FNV-1a 哈希（0 = 空槽位）
         std::string text;              ///< 原始文本（精确比较，防哈希碰撞误命中）
-        const ExtFont* font = nullptr; ///< 创建时的扩展字库
+        const extFont* font = nullptr; ///< 创建时的扩展字库
         int box_width = 0;              ///< 拆行宽度（不涉及的测量恒为 0）
         int value = 0;                 ///< 测量结果
     };
@@ -421,11 +421,11 @@ namespace H3FontExtension
      * @brief 带缓存的测量入口（直接映射缓存，键 = 文本 + 字体 + 宽度）
      */
     template <typename ComputeFunc>
-    static int cachedMeasure(MeasureCacheEntry(&cache)[MeasureCacheSize],
-        H3FontExt* pFont, const char* text, int box_width, ComputeFunc&& compute)
+    static int cachedMeasure(measureCacheEntry(&cache)[MeasureCacheSize],
+        fontExt* pFont, const char* text, int box_width, ComputeFunc&& compute)
     {
         const uint64_t hash = fnv1aHash(text);
-        MeasureCacheEntry& slot = cache[hash % MeasureCacheSize];
+        measureCacheEntry& slot = cache[hash % MeasureCacheSize];
 
         if (slot.hash == hash
             && slot.font == pFont->ext_data
@@ -448,7 +448,7 @@ namespace H3FontExtension
      *
      * 替换游戏原始的文本拆分逻辑，支持双字节字符和颜色码。
      */
-    void __stdcall H3Font_SplitTextIntoLines(HiHook* /*h*/, H3FontExt* pFont, char* szText, const int iBoxWidth,
+    void __stdcall H3Font_SplitTextIntoLines(HiHook* /*h*/, fontExt* pFont, char* szText, const int iBoxWidth,
         exe_vector<exe_string>& lines)
     {
         lines.clear();
@@ -457,7 +457,7 @@ namespace H3FontExtension
             return;
 
         // 独立复用缓冲（不与布局缓存的拆行缓冲共享，避免潜在重入相互踩踏）
-        static std::vector<TextLineStruct> scratch;
+        static std::vector<textLineStruct> scratch;
         scratch.clear();
         splitTextIntoLines(font_width{pFont}, def_image_metrics{pFont}, gTextColorEnabled, szText, iBoxWidth, scratch);
         for (const auto& line : scratch)
@@ -472,21 +472,21 @@ namespace H3FontExtension
      * 用于消息框等需要根据内容自适应宽度的场景。
      * 结果受 gBoxWidthMin / gBoxWidthMax 约束。
      */
-    int __stdcall H3Font_GetWordWidth(HiHook* /*h*/, H3FontExt* pFont, char* szText)
+    int __stdcall H3Font_GetWordWidth(HiHook* /*h*/, fontExt* pFont, char* szText)
     {
         if (!szText || !*szText || !pFont->ext_data)
             return 0;
 
-        static MeasureCacheEntry cache[MeasureCacheSize];
+        static measureCacheEntry cache[MeasureCacheSize];
         return cachedMeasure(cache, pFont, szText, 0, [&]()
         {
             int maxWidth = 0;
             int wordWidth = 0;
 
             forEachVisibleChar(font_width{pFont}, def_image_metrics{pFont}, szText,
-                [&](TokenType type, int width, int /*bytes*/, const char* /*code*/, std::size_t /*codeLen*/)
+                [&](tokenType type, int width, int /*bytes*/, const char* /*code*/, std::size_t /*codeLen*/)
                 {
-                    if (type == TokenType::NEWLINE || type == TokenType::SPACE || type == TokenType::DOUBLE_BYTE)
+                    if (type == tokenType::NEWLINE || type == tokenType::SPACE || type == tokenType::DOUBLE_BYTE)
                     {
                         if (wordWidth > maxWidth)
                             maxWidth = wordWidth;
@@ -510,21 +510,21 @@ namespace H3FontExtension
      *
      * 模拟换行行为，返回所有行中最宽一行的像素宽度。
      */
-    int __stdcall H3Font_GetLineWrapWidth(HiHook* /*h*/, H3FontExt* pFont, char* szText, int iBoxWidth)
+    int __stdcall H3Font_GetLineWrapWidth(HiHook* /*h*/, fontExt* pFont, char* szText, int iBoxWidth)
     {
         if (!szText || !*szText || !pFont->ext_data)
             return 0;
 
-        static MeasureCacheEntry cache[MeasureCacheSize];
+        static measureCacheEntry cache[MeasureCacheSize];
         return cachedMeasure(cache, pFont, szText, iBoxWidth, [&]()
         {
             int maxWidth = 0;
             int line_width = 0;
 
             forEachVisibleChar(font_width{pFont}, def_image_metrics{pFont}, szText,
-                [&](TokenType type, int width, int /*bytes*/, const char* /*code*/, std::size_t /*codeLen*/)
+                [&](tokenType type, int width, int /*bytes*/, const char* /*code*/, std::size_t /*codeLen*/)
                 {
-                    if (type == TokenType::NEWLINE)
+                    if (type == tokenType::NEWLINE)
                     {
                         if (line_width > maxWidth)
                             maxWidth = line_width;
@@ -552,28 +552,28 @@ namespace H3FontExtension
     /**
      * @brief Hook: 计算文本在指定宽度下的总行数
      */
-    int __stdcall H3Font_GetLineCount(HiHook* /*h*/, H3FontExt* pFont, char* szText, int iBoxWidth)
+    int __stdcall H3Font_GetLineCount(HiHook* /*h*/, fontExt* pFont, char* szText, int iBoxWidth)
     {
         if (!szText || !*szText || !pFont->ext_data)
             return 0;
 
-        static MeasureCacheEntry cache[MeasureCacheSize];
+        static measureCacheEntry cache[MeasureCacheSize];
         return cachedMeasure(cache, pFont, szText, iBoxWidth, [&]()
         {
             int lineCount = 1;
             int line_width = 0;
 
             forEachVisibleChar(font_width{pFont}, def_image_metrics{pFont}, szText,
-                [&](TokenType type, int width, int /*bytes*/, const char* code, std::size_t codeLen)
+                [&](tokenType type, int width, int /*bytes*/, const char* code, std::size_t codeLen)
                 {
-                    if (type == TokenType::NEWLINE)
+                    if (type == tokenType::NEWLINE)
                     {
                         ++lineCount;
                         line_width = 0;
                     }
-                    else if (type == TokenType::IMAGE)
+                    else if (type == tokenType::IMAGE)
                     {
-                        ImageTokenMetrics info;
+                        imageTokenMetrics info;
                         if (!def_image_metrics{pFont}(code, codeLen, info))
                             return true; // 解析失败：零宽跳过
 
@@ -618,19 +618,19 @@ namespace H3FontExtension
      * 该函数被消息框特殊文本宽度计算（DoNormalDialog）、文本输入框
      * 裁剪/滚动偏移（textEntryWidget）等使用，替换后中文字符宽度准确。
      */
-    int __stdcall H3Font_LineWidth(HiHook* /*h*/, H3FontExt* pFont, char* szText)
+    int __stdcall H3Font_LineWidth(HiHook* /*h*/, fontExt* pFont, char* szText)
     {
         if (!szText || !*szText || !pFont->ext_data)
             return 0;
 
-        static MeasureCacheEntry cache[MeasureCacheSize];
+        static measureCacheEntry cache[MeasureCacheSize];
         return cachedMeasure(cache, pFont, szText, 0, [&]()
         {
             int line_width = 0;
             forEachVisibleChar(font_width{pFont}, def_image_metrics{pFont}, szText,
-                [&](TokenType type, int width, int /*bytes*/, const char* /*code*/, std::size_t /*codeLen*/)
+                [&](tokenType type, int width, int /*bytes*/, const char* /*code*/, std::size_t /*codeLen*/)
                 {
-                    if (type == TokenType::NEWLINE)
+                    if (type == tokenType::NEWLINE)
                         return false;
                     line_width += width;
                     return true;
@@ -642,21 +642,21 @@ namespace H3FontExtension
     /**
      * @brief Hook: 计算文本中最长行的像素宽度（不换行）
      */
-    int __stdcall H3Font_GetLineWidth(HiHook* /*h*/, H3FontExt* pFont, char* szText)
+    int __stdcall H3Font_GetLineWidth(HiHook* /*h*/, fontExt* pFont, char* szText)
     {
         if (!szText || !*szText || !pFont->ext_data)
             return 0;
 
-        static MeasureCacheEntry cache[MeasureCacheSize];
+        static measureCacheEntry cache[MeasureCacheSize];
         return cachedMeasure(cache, pFont, szText, 0, [&]()
         {
             int maxWidth = 0;
             int line_width = 0;
 
             forEachVisibleChar(font_width{pFont}, def_image_metrics{pFont}, szText,
-                [&](TokenType type, int width, int /*bytes*/, const char* /*code*/, std::size_t /*codeLen*/)
+                [&](tokenType type, int width, int /*bytes*/, const char* /*code*/, std::size_t /*codeLen*/)
                 {
-                    if (type == TokenType::NEWLINE)
+                    if (type == tokenType::NEWLINE)
                     {
                         if (line_width > maxWidth)
                             maxWidth = line_width;
@@ -682,17 +682,17 @@ namespace H3FontExtension
      * TBuyBuildWindow::set_prerequisite_text（先决条件文本折行位置判断）与
      * type_map_creation_bar（地图加载进度条文本控件宽度）调用。
      */
-    int __stdcall H3Font_GetStringWidth(HiHook* /*h*/, H3FontExt* pFont, char* szText)
+    int __stdcall H3Font_GetStringWidth(HiHook* /*h*/, fontExt* pFont, char* szText)
     {
         if (!szText || !*szText || !pFont->ext_data)
             return 0;
 
-        static MeasureCacheEntry cache[MeasureCacheSize];
+        static measureCacheEntry cache[MeasureCacheSize];
         return cachedMeasure(cache, pFont, szText, 0, [&]()
         {
             int totalWidth = 0;
             forEachVisibleChar(font_width{pFont}, def_image_metrics{pFont}, szText,
-                [&](TokenType /*type*/, int width, int /*bytes*/, const char* /*code*/, std::size_t /*codeLen*/)
+                [&](tokenType /*type*/, int width, int /*bytes*/, const char* /*code*/, std::size_t /*codeLen*/)
                 {
                     totalWidth += width;
                     return true;
@@ -712,7 +712,7 @@ namespace H3FontExtension
      * 字符编码判定统一走 isSingleByte/isDBCSLeadByte/GbkToWchar，
      * 后续扩展其他 DBCS 代码页时只需替换这些辅助实现。
      */
-    int __stdcall H3Font_GetCharacterWidth(HiHook* /*h*/, H3FontExt* pFont, uint8_t currChar)
+    int __stdcall H3Font_GetCharacterWidth(HiHook* /*h*/, fontExt* pFont, uint8_t currChar)
     {
         // 待配对的 DBCS 首字节（0 = 无）；调用者顺序遍历保证配对顺序
         static uint8_t pendingLead = 0;
@@ -724,7 +724,7 @@ namespace H3FontExtension
         if (lead != 0 && isDBCSLeadByte(lead, currChar))
         {
             return pFont->ext_data
-                ? pFont->ext_data->GetAdvanceWidth(ExtFont::GbkToWchar(lead, currChar))
+                ? pFont->ext_data->GetAdvanceWidth(extFont::GbkToWchar(lead, currChar))
                 : 0;
         }
 

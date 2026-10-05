@@ -25,7 +25,7 @@ namespace H3FontExtension
     static PatcherInstance* gPluginInstance = nullptr;
 
     /** @brief 字体名 → 扩展字库映射表（key 为小写字体名，如 "medfont.fnt"） */
-    static std::unordered_map<std::string, ExtFont> gExtFontTable;
+    static std::unordered_map<std::string, extFont> gExtFontTable;
 
     /** @brief 当前运行环境（init 按入口点设置，运行期由 ERA 模块检测复核） */
     gameEnvironment gEnvironment = gameEnvironment::original;
@@ -297,7 +297,7 @@ namespace H3FontExtension
     /**
      * @brief Hook: 字体加载后注入扩展字库
      *
-     * 在游戏加载字体后，将对应的 ExtFont 挂载到 H3FontExt 上，
+     * 在游戏加载字体后，将对应的 extFont 挂载到 fontExt 上，
      * 并根据扩展字库高度调整字体行高。
      *
      * 字体名匹配规则：小写字体名精确匹配 → 回退到 "medfont.fnt"。
@@ -310,7 +310,7 @@ namespace H3FontExtension
         strncpy_s(fntName, name, sizeof(fntName) - 1);
         _strlwr(fntName);
 
-        auto pFont = FASTCALL_1(H3FontExt*, h->GetDefaultFunc(), fntName);
+        auto pFont = FASTCALL_1(fontExt*, h->GetDefaultFunc(), fntName);
         if (!pFont)
             return pFont;
 
@@ -413,7 +413,7 @@ namespace H3FontExtension
 #endif
 
         // ---------- 初始化 GBK 查表 ----------
-        ExtFont::InitGbkTables();
+        extFont::InitGbkTables();
 
         // ---------- 获取 Patcher 实例 ----------
         gPatcher = GetPatcher();
@@ -478,7 +478,7 @@ namespace H3FontExtension
                         continue;
                     }
 
-                    ExtFont extFont(
+                    extFont extFont(
                         extFontName.c_str(),
                         height,
                         width,
@@ -520,7 +520,7 @@ namespace H3FontExtension
                             std::string colorKey(key);
                             for (char& ch : colorKey)
                                 ch = asciiToLower(ch);
-                            gTextColorMap.emplace(std::move(colorKey), NamedColor{ rgb, rgb888ToRgb565(rgb) });
+                            gTextColorMap.emplace(std::move(colorKey), namedColor{ rgb, rgb888ToRgb565(rgb) });
                         }
                     }
                 }
@@ -549,8 +549,8 @@ namespace H3FontExtension
         // DDraw 初始化时检测色深模式
         gPluginInstance->WriteHiHook(0x601AB0, SPLICE_, EXTENDED_, FASTCALL_, Main_DirectDrawInit_Hook);
 
-        // 扩展字体内存分配（font → H3FontExt，+8 字节）
-        gPluginInstance->WriteDword(0x55B9CE + 1, sizeof(H3FontExt));
+        // 扩展字体内存分配（font → fontExt，+8 字节）
+        gPluginInstance->WriteDword(0x55B9CE + 1, sizeof(fontExt));
 
         // 字体加载后挂载扩展字库
         gPluginInstance->WriteHiHook(0x55BAE0, SPLICE_, EXTENDED_, THISCALL_, H3Font_Load_Hook);

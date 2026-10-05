@@ -18,14 +18,14 @@ namespace H3FontExtension
     extern bool gTextColorEnabled;
 
     /** @brief 命名颜色条目（加载配置时预转换两种色深，渲染期零转换开销） */
-    struct NamedColor
+    struct namedColor
     {
         DWORD rgb888; ///< 32 位色深格式
         WORD  rgb565; ///< 16 位色深格式
     };
 
     /** @brief 命名颜色映射表（从配置文件加载；仅在布局缓存未命中的拆行/预处理阶段查询） */
-    extern std::unordered_map<std::string, NamedColor> gTextColorMap;
+    extern std::unordered_map<std::string, namedColor> gTextColorMap;
 
     /** @brief 文本框最小宽度限制 */
     extern int gBoxWidthMin;
@@ -74,7 +74,7 @@ namespace H3FontExtension
     /**
      * @brief 获取文本的预处理布局（缓存命中则零解析，未命中则构建并填充缓存）
      */
-    const std::vector<CleanLine>& getOrCreateLayout(H3FontExt* pFont, LPCSTR szText, int iBoxWidth,
+    const std::vector<cleanLine>& getOrCreateLayout(fontExt* pFont, LPCSTR szText, int iBoxWidth,
         DWORD defaultColor, DWORD highlightColor, bool is32bit);
 
     // ============================================================
@@ -82,26 +82,26 @@ namespace H3FontExtension
     // ============================================================
 
     /** @brief Hook: 在指定矩形区域内绘制多行文本（TextRender.cpp） */
-    void __stdcall H3Font_DrawText(HiHook* h, H3FontExt* pFont, char* szText, Bitmap16Bit* pPcx,
+    void __stdcall H3Font_DrawText(HiHook* h, fontExt* pFont, char* szText, Bitmap16Bit* pPcx,
         int iX, int iY, int iBoxWidth, int iBoxHeight,
         uint32_t uColorIdx, uint32_t uAlignFlags, int iFontStyle);
 
     /** @brief Hook: 将文本拆分为多行（TextLayout.cpp） */
-    void __stdcall H3Font_SplitTextIntoLines(HiHook* h, H3FontExt* pFont, char* szText,
+    void __stdcall H3Font_SplitTextIntoLines(HiHook* h, fontExt* pFont, char* szText,
         const int iBoxWidth, exe_vector<exe_string>& lines);
     /** @brief Hook: 计算文本中最长单词的宽度（TextLayout.cpp） */
-    int __stdcall H3Font_GetWordWidth(HiHook* h, H3FontExt* pFont, char* szText);
+    int __stdcall H3Font_GetWordWidth(HiHook* h, fontExt* pFont, char* szText);
     /** @brief Hook: 计算文本换行后的最大行宽（TextLayout.cpp） */
-    int __stdcall H3Font_GetLineWrapWidth(HiHook* h, H3FontExt* pFont, char* szText, int iBoxWidth);
+    int __stdcall H3Font_GetLineWrapWidth(HiHook* h, fontExt* pFont, char* szText, int iBoxWidth);
     /** @brief Hook: 计算文本在指定宽度下的总行数（TextLayout.cpp） */
-    int __stdcall H3Font_GetLineCount(HiHook* h, H3FontExt* pFont, char* szText, int iBoxWidth);
+    int __stdcall H3Font_GetLineCount(HiHook* h, fontExt* pFont, char* szText, int iBoxWidth);
     /** @brief Hook: 计算文本首行的像素宽度（TextLayout.cpp） */
-    int __stdcall H3Font_LineWidth(HiHook* h, H3FontExt* pFont, char* szText);
+    int __stdcall H3Font_LineWidth(HiHook* h, fontExt* pFont, char* szText);
     /** @brief Hook: 计算文本中最长行的像素宽度（TextLayout.cpp） */
-    int __stdcall H3Font_GetLineWidth(HiHook* h, H3FontExt* pFont, char* szText);
+    int __stdcall H3Font_GetLineWidth(HiHook* h, fontExt* pFont, char* szText);
     /** @brief Hook: 计算字符串的总像素宽度（TextLayout.cpp） */
-    int __stdcall H3Font_GetStringWidth(HiHook* h, H3FontExt* pFont, char* szText);
+    int __stdcall H3Font_GetStringWidth(HiHook* h, fontExt* pFont, char* szText);
     /** @brief Hook: 单字节字符宽度查询（GBK 感知状态机，TextLayout.cpp） */
-    int __stdcall H3Font_GetCharacterWidth(HiHook* h, H3FontExt* pFont, uint8_t currChar);
+    int __stdcall H3Font_GetCharacterWidth(HiHook* h, fontExt* pFont, uint8_t currChar);
 
 } // namespace H3FontExtension

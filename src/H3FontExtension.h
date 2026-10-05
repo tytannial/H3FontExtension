@@ -44,7 +44,7 @@ namespace H3FontExtension
     /**
      * @brief 可见字符类型，用于文本扫描遍历
      */
-    enum class TokenType : uint8_t {
+    enum class tokenType : uint8_t {
         NEWLINE,    ///< 换行符 '\n'
         SPACE,      ///< 空格 ' '
         SINGLE_BYTE, ///< ASCII 单字节可见字符
@@ -53,7 +53,7 @@ namespace H3FontExtension
     };
 
     /** @brief EML 内嵌图片垂直对齐（valign 属性） */
-    enum class ImageVAlign : uint8_t {
+    enum class imageVAlign : uint8_t {
         Middle = 0, ///< 默认：行内居中
         Top,        ///< valign=top
         Bottom      ///< valign=bottom
@@ -67,7 +67,7 @@ namespace H3FontExtension
      *      [from-y=N] [height=N] [offset-y=N]}
      * 单参数 :frame；双参数 :group:frame。
      */
-    struct InlineImageSpec
+    struct inlineImageSpec
     {
         std::string defName;                          ///< DEF 资源名
         int group = 0;                                ///< 帧组索引
@@ -78,7 +78,7 @@ namespace H3FontExtension
         int sliceHeight = -1;                         ///< height 属性：块级切片高度（-1 = 帧高）
         int offsetY = 0;                              ///< offset-y 属性：垂直偏移
         bool hasOffsetY = false;                      ///< 是否显式指定 offset-y
-        ImageVAlign valign = ImageVAlign::Middle;     ///< valign 属性
+        imageVAlign valign = imageVAlign::Middle;     ///< valign 属性
     };
 
     /**
@@ -86,7 +86,7 @@ namespace H3FontExtension
      *
      * 由 ImageMetrics 注入实现填充，供折行与测量函数统一使用。
      */
-    struct ImageTokenMetrics
+    struct imageTokenMetrics
     {
         int width = 0;      ///< 占位宽度（像素）
         bool isBlock = false; ///< 是否块级图片（独占行、逐行切片）
@@ -94,9 +94,9 @@ namespace H3FontExtension
     };
 
     /**
-     * @brief 布局结果中的内嵌图片锚点（CleanLine 内按 bytePos 升序排列）
+     * @brief 布局结果中的内嵌图片锚点（cleanLine 内按 bytePos 升序排列）
      */
-    struct ImageAnchor
+    struct imageAnchor
     {
         std::size_t bytePos = 0;    ///< 在 clean text 中的插入位置（绘制/推进用）
         int width = 0;              ///< 占位宽度（像素）
@@ -111,7 +111,7 @@ namespace H3FontExtension
         int sliceStartY = 0;        ///< 绘制切片起始 Y（帧内坐标）
         int sliceHeight = 0;        ///< 切片总高（块级=height 属性/帧高；行内=帧高）
         int numLines = 1;           ///< 占用的行数（块级>1 时逐行切片）
-        ImageVAlign valign = ImageVAlign::Middle; ///< 行内垂直对齐
+        imageVAlign valign = imageVAlign::Middle; ///< 行内垂直对齐
     };
 
     // ============================================================
@@ -121,7 +121,7 @@ namespace H3FontExtension
     /**
      * @brief 原始文本行（含颜色码，拆分后未预处理）
      */
-    struct TextLineStruct
+    struct textLineStruct
     {
         std::string text;    ///< 行文本内容（含颜色码 {~...} / { / }）
         int line_width;      ///< 该行可见字符的总像素宽度
@@ -132,16 +132,16 @@ namespace H3FontExtension
      *
      * 通过修改游戏内存分配大小实现，额外字段存储原始高度和扩展字库指针。
      */
-    struct H3FontExt : font
+    struct fontExt : font
     {
         int      ori_height; ///< 原始字体高度（扩展前的 fr.height 值）
-        ExtFont* ext_data;   ///< 关联的扩展字库指针
+        extFont* ext_data;   ///< 关联的扩展字库指针
     };
 
     /**
      * @brief 颜色变更点：记录纯文本中某个字节偏移处的颜色切换
      */
-    struct ColorStop
+    struct colorStop
     {
         std::size_t byte_pos; ///< 在 cleanText 中的字节偏移
         DWORD  color;   ///< 切换后的渲染颜色（已转换为当前色深格式）
@@ -153,14 +153,14 @@ namespace H3FontExtension
      * 颜色码已从 text 中剥离，颜色信息独立存储在 stops 中。
      * 渲染时逐字节遍历 text，遇到 stop 点切换颜色，遇到图片锚点绘制 DEF。
      */
-    struct CleanLine
+    struct cleanLine
     {
         std::string text;               ///< 纯可见字符（无颜色码、无控制字符）
         int         line_width;          ///< 该行可见字符 + 图片占位的总像素宽度
         int         align = -1;          ///< 行对齐（font::EJustify；-1 = 跟随游戏传入的对齐参数）
-        std::vector<ColorStop> stops;   ///< 按 byte_pos 升序排列的颜色变更点
+        std::vector<colorStop> stops;   ///< 按 byte_pos 升序排列的颜色变更点
         std::vector<uint16_t> advances; ///< 每个可见字符的步进宽度（布局阶段预计算，绘制期零测量）
-        std::vector<ImageAnchor> images; ///< 内嵌 DEF 图片锚点（按 bytePos 升序）
+        std::vector<imageAnchor> images; ///< 内嵌 DEF 图片锚点（按 bytePos 升序）
     };
 
     // ============================================================

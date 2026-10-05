@@ -135,7 +135,7 @@ namespace H3FontExtension
      * @return 是否实际绘制了像素
      */
     template<bool Is32>
-    static bool drawCharBitmap(H3FontExt* pFont, Bitmap16Bit* pOutputPcx, wchar_t ch,
+    static bool drawCharBitmap(fontExt* pFont, Bitmap16Bit* pOutputPcx, wchar_t ch,
         int iX, int iY, DWORD uFontColor, DWORD shadowColor)
     {
         const auto& spacing = pFont->fr.abc[static_cast<uint8_t>(ch)];
@@ -212,7 +212,7 @@ namespace H3FontExtension
      * @return 是否实际绘制了像素
      */
     template<bool Is32>
-    static bool drawChar(H3FontExt* pFont, Bitmap16Bit* pOutputPcx, wchar_t wch,
+    static bool drawChar(fontExt* pFont, Bitmap16Bit* pOutputPcx, wchar_t wch,
         int iX, int iY, DWORD uFontColor, DWORD shadowColor)
     {
         auto cFont = pFont->ext_data;
@@ -222,7 +222,7 @@ namespace H3FontExtension
             return drawCharBitmap<Is32>(pFont, pOutputPcx, wch, iX, iY, uFontColor, shadowColor);
 
         // 非 GBK 字符 → 跳过（避免 GDI 渲染为方块）
-        if (!ExtFont::IsGbkChar(wch))
+        if (!extFont::IsGbkChar(wch))
             return false;
 
         const uint8_t* glyph = cFont->GetGlyphAlpha(wch);
@@ -308,7 +308,7 @@ namespace H3FontExtension
      * @param fontHeight 行高
      * @param bottomBound 文本框底部 Y（超出不再绘制）
      */
-    static void drawImageAnchor(const ImageAnchor& img, Bitmap16Bit* pcx,
+    static void drawImageAnchor(const imageAnchor& img, Bitmap16Bit* pcx,
         int x, int lineY, int fontHeight, int bottomBound)
     {
         if (!img.sprite || img.sliceHeight <= 0)
@@ -320,13 +320,13 @@ namespace H3FontExtension
             int y;
             switch (img.valign)
             {
-            case ImageVAlign::Top:
+            case imageVAlign::Top:
                 y = lineY;
                 break;
-            case ImageVAlign::Bottom:
+            case imageVAlign::Bottom:
                 y = lineY + fontHeight - img.sliceHeight;
                 break;
-            case ImageVAlign::Middle:
+            case imageVAlign::Middle:
             default:
                 y = lineY + (fontHeight - img.sliceHeight) / 2;
                 break;
@@ -392,7 +392,7 @@ namespace H3FontExtension
      * @param cursorPos   输入光标位置（可见字符索引，-1 = 无光标；每行从 0 起算）
      */
     template<bool Is32>
-    static void drawLines(H3FontExt* pFont, Bitmap16Bit* pPcx, const std::vector<CleanLine>& textLines,
+    static void drawLines(fontExt* pFont, Bitmap16Bit* pPcx, const std::vector<cleanLine>& textLines,
         int iX, int iY, int startY, int iBoxWidth, int iBoxHeight, uint32_t uAlignFlags,
         DWORD default_color, DWORD shadowColor, int shift, int fontHeight, int cursorPos)
     {
@@ -404,7 +404,7 @@ namespace H3FontExtension
 
         for (int rowIdx = 0; rowIdx < lineCount; ++rowIdx)
         {
-            const CleanLine& line = textLines[rowIdx];
+            const cleanLine& line = textLines[rowIdx];
             if (line.line_width == 0)
                 continue;
 
@@ -462,7 +462,7 @@ namespace H3FontExtension
                 // 在当前位置绘制内嵌图片锚点并推进占位宽度
                 while (imageIdx < imageCount && line.images[imageIdx].bytePos == byte_pos)
                 {
-                    const ImageAnchor& img = line.images[imageIdx];
+                    const imageAnchor& img = line.images[imageIdx];
                     drawImageAnchor(img, pPcx, curX, lineY, fontHeight, bottomBound);
                     curX += img.width;
                     ++imageIdx;
@@ -485,7 +485,7 @@ namespace H3FontExtension
                     uint8_t nextCode = (end - p >= 2) ? static_cast<uint8_t>(p[1]) : 0;
                     if (isDBCSLeadByte(code, nextCode))
                     {
-                        const wchar_t wch = ExtFont::GbkToWchar(code, nextCode);
+                        const wchar_t wch = extFont::GbkToWchar(code, nextCode);
                         drawChar<Is32>(pFont, pPcx, wch,
                             curX, glyphY(wch), curColor, shadowColor);
                         if (cursorPos == charIdx)
@@ -511,7 +511,7 @@ namespace H3FontExtension
             // 行尾图片锚点（bytePos == clean text 长度）
             while (imageIdx < imageCount)
             {
-                const ImageAnchor& img = line.images[imageIdx];
+                const imageAnchor& img = line.images[imageIdx];
                 drawImageAnchor(img, pPcx, curX, lineY, fontHeight, bottomBound);
                 curX += img.width;
                 ++imageIdx;
@@ -543,7 +543,7 @@ namespace H3FontExtension
      * @param uAlignFlags 对齐标志（font::EJustify 位掩码）
      * @param iFontStyle  输入光标位置（可见字符索引，-1 = 无光标）
      */
-    void __stdcall H3Font_DrawText(HiHook* /*h*/, H3FontExt* pFont, char* szText, Bitmap16Bit* pPcx,
+    void __stdcall H3Font_DrawText(HiHook* /*h*/, fontExt* pFont, char* szText, Bitmap16Bit* pPcx,
         int iX, int iY, int iBoxWidth, int iBoxHeight,
         uint32_t uColorIdx, uint32_t uAlignFlags, int iFontStyle)
     {
@@ -590,7 +590,7 @@ namespace H3FontExtension
         }
 
         // ========== 阶段二：获取布局（缓存命中 → 跳过拆行与颜色解析）==========
-        const std::vector<CleanLine>& textLines =
+        const std::vector<cleanLine>& textLines =
             getOrCreateLayout(pFont, szText, iBoxWidth, default_color, highlight_color, is32bit);
         if (textLines.empty())
             return;

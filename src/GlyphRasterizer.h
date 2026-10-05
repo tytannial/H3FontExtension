@@ -8,7 +8,7 @@ namespace H3FontExtension
     /**
      * @brief 字形光栅化后端配置
      */
-    struct GlyphRasterizerConfig
+    struct glyphRasterizerConfig
     {
         const char* font_name = nullptr; ///< 系统字体名（如 "SimSun"）
         int  height_px = 0;              ///< 字形像素高度（正数）
@@ -29,13 +29,13 @@ namespace H3FontExtension
      *   - GDI（Windows XP）：CreateFontA + TextOutW + DIB 像素提取
      *   - DirectWrite（Windows 7 及以上）：IDWriteFontFace + IDWriteGlyphRunAnalysis
      */
-    class IGlyphRasterizer
+    class iGlyphRasterizer
     {
     public:
-        virtual ~IGlyphRasterizer() = default;
+        virtual ~iGlyphRasterizer() = default;
 
         /** @brief 初始化后端；失败返回 false（由调用方决定是否回退其他实现） */
-        virtual bool Initialize(const GlyphRasterizerConfig& config) = 0;
+        virtual bool Initialize(const glyphRasterizerConfig& config) = 0;
 
         /**
          * @brief 把字符渲染到覆盖度缓冲
@@ -58,14 +58,14 @@ namespace H3FontExtension
      * Windows 7 及以上优先使用 DirectWrite（dwrite.dll 动态加载），
      * 不可用时回退到 GDI（Windows XP 路径）。
      */
-    std::unique_ptr<IGlyphRasterizer> createGlyphRasterizer();
+    std::unique_ptr<iGlyphRasterizer> createGlyphRasterizer();
 
     // ---- 内部工厂（供 createGlyphRasterizer 选择实现） ----
 
     /** @brief 创建 GDI 后端（始终可用） */
-    std::unique_ptr<IGlyphRasterizer> createGdiGlyphRasterizer();
+    std::unique_ptr<iGlyphRasterizer> createGdiGlyphRasterizer();
 
     /** @brief 创建 DirectWrite 后端（dwrite.dll 不可用时返回 nullptr） */
-    std::unique_ptr<IGlyphRasterizer> createDWriteGlyphRasterizer();
+    std::unique_ptr<iGlyphRasterizer> createDWriteGlyphRasterizer();
 
 } // namespace H3FontExtension
