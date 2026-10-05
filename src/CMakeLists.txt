@@ -4,6 +4,8 @@
 
 add_library(H3CN SHARED
     dllmain.cpp
+    config.cpp
+    config.h
     defImage.cpp
     defImage.h
     emlParser.h

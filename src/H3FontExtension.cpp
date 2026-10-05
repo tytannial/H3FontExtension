@@ -1,17 +1,14 @@
 #include "H3FontExtensionInternal.h"
 
+#include "config.h"
 #include "defImage.h"
 #include "log.h"
 #include "textLayoutCore.h"
 
-#include <toml++/toml.hpp>
-
 #include <algorithm>
-#include <cctype>
 #include <cstdint>
 #include <cstring>
 #include <cwchar>
-#include <exception>
 #include <unordered_map>
 #include <utility>
 
@@ -449,102 +446,46 @@ namespace H3FontExtension
         }
         const wchar_t* configFile = (configPath[0] != L'\0') ? configPath : L"H3CN.toml";
 
-        try
+        // ---------- 加载配置并应用 ----------
+        const pluginConfig config = loadPluginConfig(configFile);
+
+        gTextColorEnabled = config.textColor;
+        gDebugLog = config.debugLog;
+        gCodePage = config.codePage;
+        gBoxWidthMin = config.boxWidthMin;
+        gBoxWidthMax = config.boxWidthMax;
+
+        gTextColorMap.clear();
+        if (config.textColor)
         {
-            auto config = toml::parse_file(configFile);
-
-            // 字体映射：[Fonts] 节，每个条目定义游戏字体名与扩展字库的对应关系
-            if (const auto fontsNode = config["Fonts"]; fontsNode.is_array())
-            {
-                for (const auto& item : *fontsNode.as_array())
-                {
-                    const auto* fontCfg = item.as_table();
-                    if (!fontCfg)
-                        continue;
-
-                    std::string name = (*fontCfg)["Name"].value_or(std::string{});
-                    const std::string extFontName = (*fontCfg)["ExtFont"].value_or(std::string{});
-
-                    // 字体名小写化（匹配规则）；跳过无效条目
-                    for (char& c : name)
-                        c = static_cast<char>(tolower(static_cast<unsigned char>(c)));
-                    if (name.empty())
-                        continue;
-
-                    // 参数校验与钳制：字形边长上限 64 像素（防异常配置撑爆字形池），边距非负
-                    constexpr int MaxGlyphSize = 64;
-                    const int height = std::clamp((*fontCfg)["Height"].value_or(0), 0, MaxGlyphSize);
-                    const int width = std::clamp((*fontCfg)["Width"].value_or(0), 0, MaxGlyphSize);
-                    if (height <= 0 || width <= 0)
-                    {
-                        logError("字体 %s 的 Height/Width 无效（%d×%d），该条目已跳过",
-                            name.c_str(), height, width);
-                        continue;
-                    }
-
-                    extFont extFont(
-                        extFontName.c_str(),
-                        height,
-                        width,
-                        (*fontCfg)["Bold"].value_or(false),
-                        (*fontCfg)["AntiAlias"].value_or(true),
-                        std::max((*fontCfg)["MarginLeft"].value_or(1), 0),
-                        std::max((*fontCfg)["MarginRight"].value_or(0), 0),
-                        std::max((*fontCfg)["MarginBottom"].value_or(0), 0),
-                        std::max((*fontCfg)["LineSpacing"].value_or(0), 0),
-                        (*fontCfg)["DrawShadow"].value_or(true),
-                        (*fontCfg)["OriginalAscii"].value_or(true),
-                        (*fontCfg)["PreloadCommon"].value_or(false));
-                    if (!extFont.IsLoaded())
-                    {
-                        logError("字体 %s 扩展字库加载失败（系统字体 %s），该条目已跳过",
-                            name.c_str(), extFontName.c_str());
-                        continue;
-                    }
-                    gExtFontTable.insert_or_assign(name, std::move(extFont));
-                }
-            }
-
-            // 文本颜色：[General].TextColor 开关 + [TextColor] 命名颜色表
-            gTextColorEnabled = config["General"]["TextColor"].value_or(true);
-
-            // 绘制诊断日志：[General].DebugLog（默认关闭，排查颜色/标签问题时开启）
-            gDebugLog = config["General"]["DebugLog"].value_or(false);
-
-            // 字符集代码页：[General].CodePage
-            //   0 或无效值 = 使用操作系统 ANSI 代码页（GetACP，默认）
-            //   936=GBK / 950=Big5 / 949=EUC-KR / 932=Shift-JIS
-            const int codePage = config["General"]["CodePage"].value_or(0);
-            gCodePage = (codePage > 0) ? static_cast<uint32_t>(codePage) : ::GetACP();
-
-            gTextColorMap.clear();
-            if (gTextColorEnabled)
-            {
-                if (const auto colorNode = config["TextColor"]; colorNode.is_table())
-                {
-                    for (const auto& [key, value] : *colorNode.as_table())
-                    {
-                        // 预转换两种色深格式，渲染期直接取用
-                        if (const auto c = value.value<int32_t>())
-                        {
-                            const uint32_t rgb = static_cast<uint32_t>(*c) & 0xFFFFFF;
-                            // 键统一小写：原版/ERA 颜色码大小写不敏感（{~RED} 与 {~Red} 等价）
-                            std::string colorKey(key);
-                            for (char& ch : colorKey)
-                                ch = asciiToLower(ch);
-                            gTextColorMap.emplace(std::move(colorKey), namedColor{ rgb, rgb888ToRgb565(rgb) });
-                        }
-                    }
-                }
-            }
-
-            // 消息框宽度限制：[MessageBox]
-            gBoxWidthMin = config["MessageBox"]["BoxWidthMin"].value_or(0);
-            gBoxWidthMax = config["MessageBox"]["BoxWidthMax"].value_or(-1);
+            for (const auto& [name, rgb] : config.namedColors)
+                gTextColorMap.emplace(name, namedColor{ rgb, rgb888ToRgb565(rgb) });
         }
-        catch (const std::exception& e)
+
+        // 构建字体映射表（配置项校验在 loadPluginConfig 完成，此处仅处理系统字体加载失败）
+        gExtFontTable.clear();
+        for (const fontOptions& font : config.fonts)
         {
-            logError("H3CN.toml 配置加载失败：%s", e.what());
+            extFont loaded(
+                font.face.c_str(),
+                font.height,
+                font.width,
+                font.bold,
+                font.antiAlias,
+                font.marginLeft,
+                font.marginRight,
+                font.marginBottom,
+                font.lineSpacing,
+                font.drawShadow,
+                font.originalAscii,
+                font.preloadCommon);
+            if (!loaded.IsLoaded())
+            {
+                logError("字体 %s 扩展字库加载失败（系统字体 %s），该条目已跳过",
+                    font.name.c_str(), font.face.c_str());
+                continue;
+            }
+            gExtFontTable.insert_or_assign(font.name, std::move(loaded));
         }
 
         // ---------- 初始化字符集编码表 ----------
