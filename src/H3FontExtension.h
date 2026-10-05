@@ -11,6 +11,7 @@
 #include <string>
 #include <vector>
 
+#include "emlParser.h"
 #include "extFont.h"
 
 #include <nh3api/core.hpp>
@@ -18,16 +19,10 @@
 
 namespace H3FontExtension
 {
-    /* 双字节码表定义
-     * GBK范围
-     * 0x8140-A0FE，收录 CJK 汉字 6080 个
-     * 0xA1A1-A9FE，除 GB 2312 的符号外，还增补了其它符号
-     * 0xAA40-A0FE，收录 CJK 汉字和增补的汉字 8160 个
-     * 0xA840-A9A0，扩除非汉字区
-     * 0xB0A1-F7FE，收录 GB 2312 汉字 6763 个，按原序排列
-     * BIG5范围
-     * 0xA140-0xA3BF：标点符号、希腊字母及特殊符号
-     * 0xA440-0xC67E：常用汉字，先按笔划再按部首排序
+    /* 多字节编码说明
+     * 双字节字符集按 H3CN.toml 的 [General].CodePage 在 init 构建运行时表
+     * （默认 0 = 系统 ANSI GetACP）；预置 GBK(936)/Big5(950)/EUC-KR(949)/
+     * Shift-JIS(932)，详见 extFont::InitEncodingTables。
      */
 
     // ============================================================
@@ -50,35 +45,6 @@ namespace H3FontExtension
         SINGLE_BYTE, ///< ASCII 单字节可见字符
         DOUBLE_BYTE, ///< 双字节字符（GBK 汉字等）
         IMAGE        ///< EML 内嵌 DEF 图片标签 {~>...}（宽度 = 占位宽度）
-    };
-
-    /** @brief EML 内嵌图片垂直对齐（valign 属性） */
-    enum class imageVAlign : uint8_t {
-        Middle = 0, ///< 默认：行内居中
-        Top,        ///< valign=top
-        Bottom      ///< valign=bottom
-    };
-
-    /**
-     * @brief EML 内嵌图片标签（{~>...}）的解析结果
-     *
-     * 语法（与 ERA Rainbow 一致）：
-     *   {~>DefName[:group:frame] [block] [mirror] [valign=top|middle|bottom]
-     *      [from-y=N] [height=N] [offset-y=N]}
-     * 单参数 :frame；双参数 :group:frame。
-     */
-    struct inlineImageSpec
-    {
-        std::string defName;                          ///< DEF 资源名
-        int group = 0;                                ///< 帧组索引
-        int frame = 0;                                ///< 帧索引
-        bool isBlock = false;                         ///< block 属性：块级图片（独占行，逐行切片）
-        bool mirror = false;                          ///< mirror 属性：水平镜像
-        int fromY = 0;                                ///< from-y 属性：块级切片起始 Y
-        int sliceHeight = -1;                         ///< height 属性：块级切片高度（-1 = 帧高）
-        int offsetY = 0;                              ///< offset-y 属性：垂直偏移
-        bool hasOffsetY = false;                      ///< 是否显式指定 offset-y
-        imageVAlign valign = imageVAlign::Middle;     ///< valign 属性
     };
 
     /**

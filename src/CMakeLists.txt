@@ -6,6 +6,7 @@ add_library(H3CN SHARED
     dllmain.cpp
     defImage.cpp
     defImage.h
+    emlParser.h
     extFont.cpp
     extFont.h
     glyphRasterizer.cpp
