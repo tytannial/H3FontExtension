@@ -9,7 +9,7 @@ namespace H3FontExtension
     // ============================================================
 
     /** @brief 绑定当前色深的调色板取色函数（TextLayout.cpp 定义，DDraw 初始化后更新） */
-    extern DWORD(__fastcall* gGetColor)(const TPalette16& palette, int colorIdx);
+    extern uint32_t(__fastcall* gGetColor)(const TPalette16& palette, int colorIdx);
 
     /** @brief 当前色深模式：-1 = 尚未判定，0 = 16 位，1 = 32 位 */
     extern int gBitMode;
@@ -20,8 +20,8 @@ namespace H3FontExtension
     /** @brief 命名颜色条目（加载配置时预转换两种色深，渲染期零转换开销） */
     struct namedColor
     {
-        DWORD rgb888; ///< 32 位色深格式
-        WORD  rgb565; ///< 16 位色深格式
+        uint32_t rgb888; ///< 32 位色深格式
+        uint16_t  rgb565; ///< 16 位色深格式
     };
 
     /** @brief 命名颜色映射表（从配置文件加载；仅在布局缓存未命中的拆行/预处理阶段查询） */
@@ -74,8 +74,8 @@ namespace H3FontExtension
     /**
      * @brief 获取文本的预处理布局（缓存命中则零解析，未命中则构建并填充缓存）
      */
-    const std::vector<cleanLine>& getOrCreateLayout(fontExt* pFont, LPCSTR szText, int iBoxWidth,
-        DWORD defaultColor, DWORD highlightColor, bool is32bit);
+    const std::vector<cleanLine>& getOrCreateLayout(fontExt* pFont, const char* szText, int iBoxWidth,
+        uint32_t defaultColor, uint32_t highlightColor, bool is32bit);
 
     // ============================================================
     // Hook 入口（由 H3FontExtension.cpp 的 init 注册）

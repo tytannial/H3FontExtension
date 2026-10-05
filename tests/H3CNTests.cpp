@@ -44,7 +44,7 @@ namespace
     /** @brief 测试颜色表：red / g，其余回退 */
     struct test_colors
     {
-        DWORD operator()(const char* code, std::size_t len, DWORD fallback, bool /*is32bit*/) const
+        uint32_t operator()(const char* code, std::size_t len, uint32_t fallback, bool /*is32bit*/) const
         {
             if (len == 3 && std::memcmp(code, "red", 3) == 0)
                 return 0x00FF0000;
@@ -57,7 +57,7 @@ namespace
     /** @brief 测试颜色解析：模拟生产 color_resolver 的 ERA 兼容路径 */
     struct test_colors_eml
     {
-        DWORD operator()(const char* code, std::size_t len, DWORD fallback, bool is32bit) const
+        uint32_t operator()(const char* code, std::size_t len, uint32_t fallback, bool is32bit) const
         {
             if (len == 0)
                 return fallback;
@@ -75,9 +75,9 @@ namespace
             // 与生产实现一致：色名/十六进制只取首个 token（属性以空格分隔）
             const std::size_t tokenLen = firstTokenLength(code, len);
 
-            DWORD rgb = 0;
+            uint32_t rgb = 0;
             if (parseHexColorCode(code, tokenLen, rgb))
-                return is32bit ? rgb : static_cast<DWORD>(rgb888ToRgb565(rgb));
+                return is32bit ? rgb : static_cast<uint32_t>(rgb888ToRgb565(rgb));
 
             if (tokenLen == 3 && equalsIgnoreCaseAscii(code, "red", 3))
                 return 0x00FF0000;
@@ -381,7 +381,7 @@ namespace
 
     void testParseHexColorCode()
     {
-        DWORD rgb = 0;
+        uint32_t rgb = 0;
         CHECK(parseHexColorCode("#FF8000", 7, rgb) && rgb == 0xFF8000);
         CHECK(parseHexColorCode("FF8000", 6, rgb) && rgb == 0xFF8000);
         CHECK(parseHexColorCode("ff8000", 6, rgb) && rgb == 0xFF8000);

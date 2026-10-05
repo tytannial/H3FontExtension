@@ -24,7 +24,7 @@ namespace H3FontExtension
 
     private:
         /** @brief 创建 GDI 字体；指定字体名失败时回退宋体 */
-        static HFONT CreateGdiFont(const char* fontName, int heightPx, int weight, DWORD quality);
+        static HFONT CreateGdiFont(const char* fontName, int heightPx, int weight, uint32_t quality);
 
         /** @brief 释放全部 GDI 资源（先恢复原对象再删除，避免句柄泄漏） */
         void Release();
@@ -41,7 +41,7 @@ namespace H3FontExtension
         int margin_right = 0;          ///< 右边距
     };
 
-    HFONT gdiGlyphRasterizer::CreateGdiFont(const char* fontName, int heightPx, int weight, DWORD quality)
+    HFONT gdiGlyphRasterizer::CreateGdiFont(const char* fontName, int heightPx, int weight, uint32_t quality)
     {
         // lfHeight 负值 = 字符高度（像素），不包含行间距
         HFONT font = ::CreateFontA(-heightPx, 0, 0, 0, weight,
@@ -95,7 +95,7 @@ namespace H3FontExtension
         ::SetTextColor(hdc_glyph, RGB(255, 255, 255)); // 固定白色绘制，alpha 掩膜提取只需覆盖度
 
         const int weight = config.bold ? FW_BOLD : FW_NORMAL;
-        const DWORD quality = config.anti_alias ? CLEARTYPE_QUALITY : NONANTIALIASED_QUALITY;
+        const uint32_t quality = config.anti_alias ? CLEARTYPE_QUALITY : NONANTIALIASED_QUALITY;
 
         glyph_font = CreateGdiFont(config.font_name, config.height_px, weight, quality);
         if (!glyph_font)

@@ -43,7 +43,7 @@ namespace H3FontExtension
      * @param rgb  [out] 解析出的 0xRRGGBB
      * @return 是否为合法的十六进制颜色码
      */
-    inline bool parseHexColorCode(const char* code, std::size_t len, DWORD& rgb)
+    inline bool parseHexColorCode(const char* code, std::size_t len, uint32_t& rgb)
     {
         if (len > 0 && code[0] == '#')
         {
@@ -54,17 +54,17 @@ namespace H3FontExtension
         if (len != 6 && len != 8)
             return false;
 
-        DWORD value = 0;
+        uint32_t value = 0;
         for (std::size_t i = 0; i < len; ++i)
         {
             const char c = code[i];
-            DWORD digit;
+            uint32_t digit;
             if (c >= '0' && c <= '9')
-                digit = static_cast<DWORD>(c - '0');
+                digit = static_cast<uint32_t>(c - '0');
             else if (c >= 'a' && c <= 'f')
-                digit = static_cast<DWORD>(c - 'a' + 10);
+                digit = static_cast<uint32_t>(c - 'a' + 10);
             else if (c >= 'A' && c <= 'F')
-                digit = static_cast<DWORD>(c - 'A' + 10);
+                digit = static_cast<uint32_t>(c - 'A' + 10);
             else
                 return false;
             value = (value << 4) | digit;
@@ -391,7 +391,7 @@ namespace H3FontExtension
      * @return          遍历结束时的指针位置（调用方可用于恢复 szText 推进）
      */
     template<typename WidthOf, typename ImageWidth, typename Func>
-    const char* forEachVisibleChar(const WidthOf& widthOf, const ImageWidth& imageWidth, LPCSTR szText, Func&& fn)
+    const char* forEachVisibleChar(const WidthOf& widthOf, const ImageWidth& imageWidth, const char* szText, Func&& fn)
     {
         while (*szText)
         {
@@ -593,7 +593,7 @@ namespace H3FontExtension
      */
     template<typename WidthOf, typename ColorResolver, typename ImageCollector>
     void preprocessLine(const WidthOf& widthOf, const ColorResolver& resolveColor, const ImageCollector& collectImage,
-        bool colorEnabled, const textLineStruct& src, DWORD default_color, DWORD highlight_color, bool is32bit, cleanLine& dst)
+        bool colorEnabled, const textLineStruct& src, uint32_t default_color, uint32_t highlight_color, bool is32bit, cleanLine& dst)
     {
         dst.line_width = src.line_width;
         dst.text.clear();
@@ -613,7 +613,7 @@ namespace H3FontExtension
         dst.text.reserve(len);
         dst.advances.reserve(len);
 
-        DWORD curColor = default_color;
+        uint32_t curColor = default_color;
 
         // 行对齐跟踪：ERA 语义取行首文本块的对齐（行首 = 第一个可见字符所在块），
         // 行中间的对齐标签不影响本行，仅通过拆行状态继承到后续行
@@ -633,7 +633,7 @@ namespace H3FontExtension
             // ============ '{' —— 进入高亮、自定义颜色或内嵌图片 ============
             if (code == '{')
             {
-                DWORD newColor = highlight_color;
+                uint32_t newColor = highlight_color;
                 ++i;
 
                 if (i < len && raw[i] == '~')
@@ -751,7 +751,7 @@ namespace H3FontExtension
      * @param lines      [out] 拆分结果（含颜色码/图片标签的原始行）
      */
     template<typename WidthOf, typename ImageWidth>
-    void splitTextIntoLines(const WidthOf& widthOf, const ImageWidth& imageWidth, bool colorEnabled, LPCSTR szText,
+    void splitTextIntoLines(const WidthOf& widthOf, const ImageWidth& imageWidth, bool colorEnabled, const char* szText,
         const int iBoxWidth, std::vector<textLineStruct>& lines)
     {
         if (!*szText)
@@ -938,7 +938,7 @@ namespace H3FontExtension
                     blankCount = 0;
                     blankWidth = 0;
 
-                    LPCSTR p = wordStart;
+                    const char* p = wordStart;
                     while (p < realEnd)
                     {
                         const uint8_t code = static_cast<uint8_t>(*p);

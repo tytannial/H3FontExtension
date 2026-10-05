@@ -30,22 +30,22 @@ namespace H3FontExtension
 
     /** @brief alpha 混合前景色（Is32=true: RGB888，false: RGB565） */
     template<bool Is32>
-    static inline void blendPixel(uint8_t* rowBuf, int col, DWORD fgColor, uint8_t alpha)
+    static inline void blendPixel(uint8_t* rowBuf, int col, uint32_t fgColor, uint8_t alpha)
     {
         // 快速路径：完全不透明像素直接写入（非抗锯齿字形的绝大多数像素）
         if (alpha == 255)
         {
             if constexpr (Is32)
-                *(reinterpret_cast<DWORD*>(rowBuf) + col) = fgColor;
+                *(reinterpret_cast<uint32_t*>(rowBuf) + col) = fgColor;
             else
-                *(reinterpret_cast<WORD*>(rowBuf) + col) = static_cast<WORD>(fgColor);
+                *(reinterpret_cast<uint16_t*>(rowBuf) + col) = static_cast<uint16_t>(fgColor);
             return;
         }
 
         if constexpr (Is32)
         {
-            DWORD* dst = reinterpret_cast<DWORD*>(rowBuf) + col;
-            const DWORD bg = *dst;
+            uint32_t* dst = reinterpret_cast<uint32_t*>(rowBuf) + col;
+            const uint32_t bg = *dst;
             const uint32_t inv = 255u - alpha;
             const uint32_t r = div255(((fgColor >> 16) & 0xFF) * alpha + ((bg >> 16) & 0xFF) * inv);
             const uint32_t g = div255(((fgColor >> 8) & 0xFF) * alpha + ((bg >> 8) & 0xFF) * inv);
@@ -54,8 +54,8 @@ namespace H3FontExtension
         }
         else
         {
-            WORD* dst = reinterpret_cast<WORD*>(rowBuf) + col;
-            const DWORD bg = *dst;
+            uint16_t* dst = reinterpret_cast<uint16_t*>(rowBuf) + col;
+            const uint32_t bg = *dst;
             const uint32_t inv = 255u - alpha;
             // RGB565 → 8-bit 通道展开 → 混合 → 压回 RGB565
             const uint32_t br = ((bg >> 11) & 0x1F) << 3;
@@ -67,25 +67,25 @@ namespace H3FontExtension
             const uint32_t r = div255(fr * alpha + br * inv);
             const uint32_t g = div255(fgg * alpha + bgg * inv);
             const uint32_t b = div255(fb * alpha + bb * inv);
-            *dst = static_cast<WORD>((r >> 3) << 11 | (g >> 2) << 5 | (b >> 3));
+            *dst = static_cast<uint16_t>((r >> 3) << 11 | (g >> 2) << 5 | (b >> 3));
         }
     }
 
     /** @brief alpha 混合阴影色（Is32=true: RGB888 混合，false: 直写保持原风格） */
     template<bool Is32>
-    static inline void blendShadow(uint8_t* rowBuf, int col, DWORD shadowColor, uint8_t alpha)
+    static inline void blendShadow(uint8_t* rowBuf, int col, uint32_t shadowColor, uint8_t alpha)
     {
         if constexpr (Is32)
         {
             // 快速路径：完全不透明像素直接写入
             if (alpha == 255)
             {
-                *(reinterpret_cast<DWORD*>(rowBuf) + col) = shadowColor;
+                *(reinterpret_cast<uint32_t*>(rowBuf) + col) = shadowColor;
                 return;
             }
 
-            DWORD* dst = reinterpret_cast<DWORD*>(rowBuf) + col;
-            const DWORD bg = *dst;
+            uint32_t* dst = reinterpret_cast<uint32_t*>(rowBuf) + col;
+            const uint32_t bg = *dst;
             const uint32_t inv = 255u - alpha;
             const uint32_t r = div255(((shadowColor >> 16) & 0xFF) * alpha + ((bg >> 16) & 0xFF) * inv);
             const uint32_t g = div255(((shadowColor >> 8) & 0xFF) * alpha + ((bg >> 8) & 0xFF) * inv);
@@ -95,18 +95,18 @@ namespace H3FontExtension
         else
         {
             // 16 位色深：阴影直接写入（不混合 alpha，保持原风格）
-            *(reinterpret_cast<WORD*>(rowBuf) + col) = static_cast<WORD>(shadowColor);
+            *(reinterpret_cast<uint16_t*>(rowBuf) + col) = static_cast<uint16_t>(shadowColor);
         }
     }
 
     /** @brief 直接写入像素（无混合，用于原版位图字体的硬边缘像素） */
     template<bool Is32>
-    static inline void writePixel(uint8_t* rowBuf, int col, DWORD color)
+    static inline void writePixel(uint8_t* rowBuf, int col, uint32_t color)
     {
         if constexpr (Is32)
-            *(reinterpret_cast<DWORD*>(rowBuf) + col) = color;
+            *(reinterpret_cast<uint32_t*>(rowBuf) + col) = color;
         else
-            *(reinterpret_cast<WORD*>(rowBuf) + col) = static_cast<WORD>(color);
+            *(reinterpret_cast<uint16_t*>(rowBuf) + col) = static_cast<uint16_t>(color);
     }
     // ============================================================
     // Section 5: 字符 & 文本渲染
@@ -136,7 +136,7 @@ namespace H3FontExtension
      */
     template<bool Is32>
     static bool drawCharBitmap(fontExt* pFont, Bitmap16Bit* pOutputPcx, wchar_t ch,
-        int iX, int iY, DWORD uFontColor, DWORD shadowColor)
+        int iX, int iY, uint32_t uFontColor, uint32_t shadowColor)
     {
         const auto& spacing = pFont->fr.abc[static_cast<uint8_t>(ch)];
         const int span = spacing.abcB;
@@ -184,7 +184,7 @@ namespace H3FontExtension
                     continue;
 
                 // 255 为正常前景，其余非零值为原版位图自带的阴影/过渡色（调色板索引 32）
-                const DWORD color = (pixel == 0xFF) ? uFontColor : shadowColor;
+                const uint32_t color = (pixel == 0xFF) ? uFontColor : shadowColor;
                 writePixel<Is32>(rowBuf, startX + colIdx, color);
             }
 
@@ -213,7 +213,7 @@ namespace H3FontExtension
      */
     template<bool Is32>
     static bool drawChar(fontExt* pFont, Bitmap16Bit* pOutputPcx, wchar_t wch,
-        int iX, int iY, DWORD uFontColor, DWORD shadowColor)
+        int iX, int iY, uint32_t uFontColor, uint32_t shadowColor)
     {
         auto cFont = pFont->ext_data;
 
@@ -394,7 +394,7 @@ namespace H3FontExtension
     template<bool Is32>
     static void drawLines(fontExt* pFont, Bitmap16Bit* pPcx, const std::vector<cleanLine>& textLines,
         int iX, int iY, int startY, int iBoxWidth, int iBoxHeight, uint32_t uAlignFlags,
-        DWORD default_color, DWORD shadowColor, int shift, int fontHeight, int cursorPos)
+        uint32_t default_color, uint32_t shadowColor, int shift, int fontHeight, int cursorPos)
     {
         auto* extFont = pFont->ext_data;
         const int lineCount = static_cast<int>(textLines.size());
@@ -428,7 +428,7 @@ namespace H3FontExtension
             const char* const end = p + line.text.size();
 
             // 颜色跟踪
-            DWORD curColor = default_color;
+            uint32_t curColor = default_color;
             std::size_t stopIdx = 0;
             const std::size_t stopCount = line.stops.size();
 
@@ -559,9 +559,9 @@ namespace H3FontExtension
 
         // ========== 阶段一：解析颜色与字体度量 ==========
         const uint32_t ci = (uColorIdx & 0x100) ? (uColorIdx & 0xFE) : (uColorIdx + 9);
-        const DWORD default_color = gGetColor(pFont->p16, ci);
-        const DWORD highlight_color = gGetColor(pFont->p16, ci + 1);
-        const DWORD shadowColor = gGetColor(pFont->p16, ShadowColorIndex);
+        const uint32_t default_color = gGetColor(pFont->p16, ci);
+        const uint32_t highlight_color = gGetColor(pFont->p16, ci + 1);
+        const uint32_t shadowColor = gGetColor(pFont->p16, ShadowColorIndex);
         const bool is32bit = gBitMode != 0;
 
         auto* extFont = pFont->ext_data;

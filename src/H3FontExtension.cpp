@@ -515,7 +515,7 @@ namespace H3FontExtension
                         // 预转换两种色深格式，渲染期直接取用
                         if (const auto c = value.value<int32_t>())
                         {
-                            const DWORD rgb = static_cast<DWORD>(*c) & 0xFFFFFF;
+                            const uint32_t rgb = static_cast<uint32_t>(*c) & 0xFFFFFF;
                             // 键统一小写：原版/ERA 颜色码大小写不敏感（{~RED} 与 {~Red} 等价）
                             std::string colorKey(key);
                             for (char& ch : colorKey)

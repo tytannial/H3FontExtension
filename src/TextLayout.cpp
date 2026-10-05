@@ -47,17 +47,17 @@ namespace H3FontExtension
     // Section 2: 色深适配（布局/渲染共用的调色板取色）
     // ============================================================
     /** @brief 16 位色深：从调色板获取颜色 */
-    static DWORD __fastcall getColor16(const TPalette16& palette, int colorIdx)
+    static uint32_t __fastcall getColor16(const TPalette16& palette, int colorIdx)
     {
         return palette.Palette[colorIdx];
     }
 
     /** @brief RGB565 → RGB888 扩位（32 位色深下回退取色用） */
-    static inline DWORD rgb565ToRgb888(WORD c)
+    static inline uint32_t rgb565ToRgb888(uint16_t c)
     {
-        const DWORD r = (c >> 11) & 0x1F;
-        const DWORD g = (c >> 5) & 0x3F;
-        const DWORD b = c & 0x1F;
+        const uint32_t r = (c >> 11) & 0x1F;
+        const uint32_t g = (c >> 5) & 0x3F;
+        const uint32_t b = c & 0x1F;
         return ((r << 3 | r >> 2) << 16) | ((g << 2 | g >> 4) << 8) | (b << 3 | b >> 2);
     }
 
@@ -72,7 +72,7 @@ namespace H3FontExtension
      * 因此优先使用全局 32 位调色板；两个候选对象都不具备 HD 32 位资源类型时，
      * 回退到 16 位取色并扩位到 RGB888，保证 32 位渲染路径下颜色格式正确。
      */
-    static DWORD __fastcall getColor32(const TPalette16& palette, int colorIdx)
+    static uint32_t __fastcall getColor32(const TPalette16& palette, int colorIdx)
     {
         const TPalette16* src = (gGamePalette != nullptr && isHDMod32Bit(gGamePalette))
             ? gGamePalette
@@ -85,7 +85,7 @@ namespace H3FontExtension
     }
 
     /** @brief 色深自适应：获取调色板颜色的函数指针（默认 16 位，DDraw 初始化后更新） */
-    DWORD(__fastcall* gGetColor)(const TPalette16& palette, int colorIdx) = getColor16;
+    uint32_t(__fastcall* gGetColor)(const TPalette16& palette, int colorIdx) = getColor16;
     // ============================================================
     // Section 3: 文本扫描与处理
     // ============================================================
@@ -129,7 +129,7 @@ namespace H3FontExtension
      */
     struct color_resolver
     {
-        DWORD operator()(const char* code, std::size_t len, DWORD fallback, bool is32bit) const
+        uint32_t operator()(const char* code, std::size_t len, uint32_t fallback, bool is32bit) const
         {
             if (len == 0)
                 return fallback;
@@ -153,13 +153,13 @@ namespace H3FontExtension
          * 只取首个 token（空格为界）：ERA 允许颜色标签携带属性
          * （{~red align=center}），属性部分不参与颜色值解析。
          */
-        DWORD resolveValue(const char* code, std::size_t len, DWORD fallback, bool is32bit) const
+        uint32_t resolveValue(const char* code, std::size_t len, uint32_t fallback, bool is32bit) const
         {
             const std::size_t tokenLen = firstTokenLength(code, len);
 
-            DWORD rgb = 0;
+            uint32_t rgb = 0;
             if (parseHexColorCode(code, tokenLen, rgb))
-                return is32bit ? rgb : static_cast<DWORD>(rgb888ToRgb565(rgb));
+                return is32bit ? rgb : static_cast<uint32_t>(rgb888ToRgb565(rgb));
 
             std::string name(code, tokenLen);
             for (char& c : name)
@@ -284,8 +284,8 @@ namespace H3FontExtension
         std::string text;              ///< 原始文本（精确比较，防哈希碰撞误命中）
         extFont* font = nullptr;       ///< 扩展字库
         int box_width = 0;              ///< 拆行宽度
-        DWORD default_color = 0;        ///< 默认颜色（当前色深格式）
-        DWORD highlight_color = 0;      ///< 高亮颜色
+        uint32_t default_color = 0;        ///< 默认颜色（当前色深格式）
+        uint32_t highlight_color = 0;      ///< 高亮颜色
         bool is32bit = false;          ///< 创建时的色深
         std::vector<cleanLine> lines;  ///< 预处理结果
     };
@@ -352,8 +352,8 @@ namespace H3FontExtension
     /**
      * @brief 获取文本的预处理布局（缓存命中则零解析，未命中则构建并填充缓存）
      */
-    const std::vector<cleanLine>& getOrCreateLayout(fontExt* pFont, LPCSTR szText, int iBoxWidth,
-        DWORD default_color, DWORD highlight_color, bool is32bit)
+    const std::vector<cleanLine>& getOrCreateLayout(fontExt* pFont, const char* szText, int iBoxWidth,
+        uint32_t default_color, uint32_t highlight_color, bool is32bit)
     {
         auto* extFont = pFont->ext_data;
         const uint64_t hash = fnv1aHash(szText);

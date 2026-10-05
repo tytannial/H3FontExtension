@@ -9,11 +9,11 @@ static bool gPluginOn = false;
  * 与 H3Version 的做法一致：纯内存读取，不依赖 HD Mod / patcher，
  * 可在 DllMain（loader lock 内）安全调用。
  */
-static DWORD getGameEntryPoint()
+static uint32_t getGameEntryPoint()
 {
     const auto* dosHeader = reinterpret_cast<const IMAGE_DOS_HEADER*>(0x400000);
     const auto* ntHeaders = reinterpret_cast<const IMAGE_NT_HEADERS*>(
-        reinterpret_cast<const BYTE*>(dosHeader) + dosHeader->e_lfanew);
+        reinterpret_cast<const uint8_t*>(dosHeader) + dosHeader->e_lfanew);
     return ntHeaders->OptionalHeader.AddressOfEntryPoint;
 }
 

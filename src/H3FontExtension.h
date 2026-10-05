@@ -144,7 +144,7 @@ namespace H3FontExtension
     struct colorStop
     {
         std::size_t byte_pos; ///< 在 cleanText 中的字节偏移
-        DWORD  color;   ///< 切换后的渲染颜色（已转换为当前色深格式）
+        uint32_t  color;   ///< 切换后的渲染颜色（已转换为当前色深格式）
     };
 
     /**
@@ -194,12 +194,12 @@ namespace H3FontExtension
      * @param color 32 位颜色值（仅低 24 位有效）
      * @return RGB565 格式的 16 位颜色值
      */
-    constexpr inline static WORD rgb888ToRgb565(DWORD color)
+    constexpr inline static uint16_t rgb888ToRgb565(uint32_t color)
     {
-        const DWORD r = (color >> 16) & 0xFF;
-        const DWORD g = (color >> 8) & 0xFF;
-        const DWORD b = color & 0xFF;
-        return static_cast<WORD>(((r >> 3) << 11) | ((g >> 2) << 5) | (b >> 3));
+        const uint32_t r = (color >> 16) & 0xFF;
+        const uint32_t g = (color >> 8) & 0xFF;
+        const uint32_t b = color & 0xFF;
+        return static_cast<uint16_t>(((r >> 3) << 11) | ((g >> 2) << 5) | (b >> 3));
     }
 
     // ============================================================
