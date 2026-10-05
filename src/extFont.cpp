@@ -35,8 +35,11 @@ namespace H3FontExtension
         ::memset(gEncodableTable, 0, sizeof(gEncodableTable));
 
         // ---------- 首字节判定表：优先取系统代码页信息，失败回退 GBK 范围 ----------
+        if (codePage == 0)
+            codePage = ::GetACP();
+
         CPINFO cpInfo = {};
-        if (codePage == 0 || !::GetCPInfo(codePage, &cpInfo))
+        if (!::GetCPInfo(codePage, &cpInfo))
         {
             codePage = 936;
             for (int c = DBCS_SECTION; c <= 0xFE; ++c)

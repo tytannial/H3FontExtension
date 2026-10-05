@@ -210,6 +210,10 @@ namespace
         CHECK(extFont::IsEncodableChar(L'\uFF71')); // 半角片假名 ｱ（单字节 0xB1）
         CHECK(!isDBCSLeadByte(0x82, 0x3F));         // Shift-JIS 尾字节下限 0x40
 
+        // 代码页 0：使用系统 ANSI 代码页（GetACP）
+        extFont::InitEncodingTables(0);
+        CHECK(gCodePage == ::GetACP());
+
         // 恢复默认 GBK，避免影响后续用例
         extFont::InitEncodingTables(936);
     }
