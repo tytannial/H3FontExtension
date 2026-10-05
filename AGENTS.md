@@ -26,7 +26,7 @@ cmake --preset vs2026-x86-local    && cmake --build --preset release-local
 - DIRECT_ Hook 的自由函数不能直接用 `__thiscall`（MSVC C3865），须写 `__fastcall` + dummy edx（`void* /*edx*/`）等价 thiscall；patcher 的 `WriteHiHook` 有 static_assert 校验签名与调用约定
 - ERA 共存：ERA 的 ApiJack 在 `OnAfterWoG` 覆盖 0x4B5580/5680/56F0/5770/57E0/58F0，这 6 个测量 Hook 仅 ERA 环境延迟到首绘安装；不要删除运行时环境判定（入口点 `0x301000` + `era.dll`/`era_.dll` 模块复核），也不要把原版改成延迟安装
 - H3CN 全量替换 0x4B51F0 后 ERA 的内部文本钩子（0x4B4F00/4B4F74/4B509B 等）不会执行：颜色码、EML 标签、内嵌 DEF 图片与 align 语义必须由本插件自实现（`textLayoutCore.h`）；改动前对照 `EraReload/old_era/era/Rainbow.pas`
-- 多字节解码按 `[General].CodePage`（默认 936/GBK，预置 950/949/932，0 或无效值 = 系统 ANSI `GetACP()`）在 init 构建运行时表；不要硬编码 936，判定统一走 `isSingleByte`/`isDBCSLeadByte`/`extFont::DBCSToWchar`，可表示性统一走 `extFont::IsEncodableChar`
+- 多字节解码按 `[General].CodePage`（默认 0 = 系统 ANSI `GetACP()`，可配 936/950/949/932）在 init 构建运行时表；不要硬编码 936，判定统一走 `isSingleByte`/`isDBCSLeadByte`/`extFont::DBCSToWchar`，可表示性统一走 `extFont::IsEncodableChar`
 - `0x5FA22B` 处字节 == 4 或 HD Mod 32 位调色板 ⇒ 32 位色深；新增渲染代码必须走既有 16/32 位模板双路径，勿写死色深
 - XP 模式启用 `/Zc:threadSafeInit-`：不要引入依赖 Vista+ API 的静态初始化
 - Hook 内布局/测量缓存均为无锁静态数据，假设游戏主线程单线程调用；勿引入锁或无限增长缓存

@@ -15,8 +15,8 @@ namespace H3FontExtension
     /**
      * @brief 当前字符集代码页（H3CN.toml 的 [General].CodePage）
      *
-     * 默认 936（GBK 简体中文）；0 或无效值 = 系统 ANSI 代码页（GetACP）；
-     * 预置 950（Big5 繁体）/949（EUC-KR 韩语）/932（Shift-JIS 日语）等，
+     * 默认 0（系统 ANSI 代码页 GetACP）；预置 936（GBK 简体）/
+     * 950（Big5 繁体）/949（EUC-KR 韩语）/932（Shift-JIS 日语）等，
      * InitEncodingTables 按此构建 DBCS 表。
      */
     extern uint32_t gCodePage;

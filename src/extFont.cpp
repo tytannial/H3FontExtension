@@ -11,8 +11,8 @@
 
 namespace H3FontExtension
 {
-    /** @brief 当前字符集代码页（默认 936/GBK，init 按 [General].CodePage 覆盖） */
-    uint32_t gCodePage = 936;
+    /** @brief 当前字符集代码页（默认 0 = 系统 ANSI，init 按 [General].CodePage 覆盖） */
+    uint32_t gCodePage = 0;
 
     /** @brief DBCS 首字节判定表（1 = 可为双字节首字节） */
     uint8_t gLeadByteTable[256] = {};
