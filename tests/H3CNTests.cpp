@@ -642,6 +642,126 @@ namespace
         }
     }
 
+    /** @brief 多国编码混合样本：合法多字节串 + 孤立/截断/连续 lead/伪标签/非法尾/填充 */
+    const std::vector<std::string>& mixedEncodingSamples()
+    {
+        static const std::vector<std::string> samples = {
+            std::string("\xD6\xD0\xCE\xC4\xB2\xE2\xCA\xD4", 8), // GBK 中文测试
+            std::string("\xA4\xA4\xA4\xE5\xB4\xFA\xB8\xD5", 8), // Big5 中文測試
+            std::string("\x82\xA0\x82\xA2\x82\xA4", 6),         // Shift-JIS あいう
+            std::string("\xB0\xA1\xB3\xAA\xB4\xD9", 6),         // EUC-KR 가나다
+            std::string("\xB0", 1),                             // 孤立首字节
+            std::string("\x40", 1),                             // 孤立尾字节
+            std::string("\x81\x81\x81", 3),                     // 连续首字节
+            std::string("\x81\x7B\x7E", 3),                     // 尾字节凑出 "~"
+            std::string("\xB0\x7F", 2),                         // 非法尾字节 0x7F
+            std::string("\x8F\xA1", 2),                         // 其他 DBCS 首字节
+            std::string(1, static_cast<char>(0xFF)),            // 0xFF 填充
+        };
+        return samples;
+    }
+
+    /**
+     * @brief 对一段文本执行全部解析路径并断言数据自洽（不崩溃即通过）
+     *
+     * 覆盖：可见 token 遍历、多盒宽拆行（含超宽词逐字节路径）、颜色/图片预处理。
+     */
+    void checkParsingRobust(const std::string& text)
+    {
+        bool ok = true;
+
+        int tokenWidth = 0;
+        forEachVisibleChar(test_width{}, test_images{}, text.c_str(),
+            [&](tokenType, int width, int /*bytes*/, const char* /*code*/, std::size_t /*codeLen*/)
+            {
+                tokenWidth += width;
+                return true;
+            });
+        ok = ok && tokenWidth >= 0;
+
+        const int boxWidths[] = { 8, 64 };
+        for (int boxWidth : boxWidths)
+        {
+            std::vector<textLineStruct> lines;
+            splitTextIntoLines(test_width{}, test_images{}, true, text.c_str(), boxWidth, lines);
+
+            for (const textLineStruct& line : lines)
+            {
+                if (line.line_width < 0)
+                    ok = false;
+
+                cleanLine clean;
+                preprocessLine(test_width{}, test_colors_eml{}, test_images{}, true, line,
+                    0x00111111, 0x00222222, true, clean);
+
+                if (clean.line_width < 0
+                    || clean.advances.size() > clean.text.size()
+                    || clean.text.size() > line.text.size()) // 纯净文本为原文子序列
+                {
+                    ok = false;
+                }
+                for (const colorStop& stop : clean.stops)
+                {
+                    if (stop.byte_pos > clean.text.size())
+                        ok = false;
+                }
+                for (const imageAnchor& img : clean.images)
+                {
+                    if (img.bytePos > clean.text.size())
+                        ok = false;
+                }
+            }
+        }
+
+        CHECK(ok);
+    }
+
+    void testMixedChatEncodings()
+    {
+        const auto& samples = mixedEncodingSamples();
+
+        // 每种当前代码页都要能吃下其他编码的字节流（乱码可接受，崩溃不可）
+        for (uint32_t page : { 936u, 950u, 932u, 949u })
+        {
+            extFont::InitEncodingTables(page);
+
+            for (const std::string& sample : samples)
+            {
+                // 单样本 + 混合组合（拼接/空格/换行/颜色标签/图片标签间隔）
+                const std::string texts[] = {
+                    sample,
+                    sample + " " + sample,
+                    sample + "\n" + samples.back(),
+                    "{~red}" + sample + "}",
+                    "{~>img}" + sample,
+                };
+                for (const std::string& text : texts)
+                    checkParsingRobust(text);
+            }
+        }
+
+        // 恢复默认 GBK，避免影响后续用例
+        extFont::InitEncodingTables(936);
+    }
+
+    void testMixedStringSequence()
+    {
+        const auto& samples = mixedEncodingSamples();
+
+        // 模拟聊天消息连续到达：多国编码样本交替、重复多轮（缓存键反复切换）
+        for (uint32_t page : { 936u, 950u, 932u, 949u })
+        {
+            extFont::InitEncodingTables(page);
+            for (int round = 0; round < 3; ++round)
+            {
+                for (const std::string& sample : samples)
+                    checkParsingRobust(sample);
+            }
+        }
+
+        extFont::InitEncodingTables(936);
+    }
+
     /** @brief 线性同余伪随机（固定种子，保证测试可复现） */
     uint32_t nextRandom(uint32_t& state)
     {
@@ -807,6 +927,8 @@ int main()
     testHasEmlFlag();
     testImageLayout();
     testBlockImageLayout();
+    testMixedChatEncodings();
+    testMixedStringSequence();
     testRobustnessRandomInput();
     testConfigParsing();
     testConfigMissingFile();
