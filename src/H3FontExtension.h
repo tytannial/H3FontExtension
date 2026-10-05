@@ -157,6 +157,7 @@ namespace H3FontExtension
     {
         std::string text;               ///< 纯可见字符（无颜色码、无控制字符）
         int         line_width;          ///< 该行可见字符 + 图片占位的总像素宽度
+        int         align = -1;          ///< 行对齐（font::EJustify；-1 = 跟随游戏传入的对齐参数）
         std::vector<ColorStop> stops;   ///< 按 byte_pos 升序排列的颜色变更点
         std::vector<uint16_t> advances; ///< 每个可见字符的步进宽度（布局阶段预计算，绘制期零测量）
         std::vector<ImageAnchor> images; ///< 内嵌 DEF 图片锚点（按 bytePos 升序）

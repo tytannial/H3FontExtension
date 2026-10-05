@@ -152,6 +152,55 @@ namespace H3FontExtension
             (len == 4 || code[4] == ' ');
     }
 
+    /** @brief EML align 属性值（left/center/right，大小写不敏感）→ font::EJustify；无/非法返回 -1 */
+    inline int parseAlignAttrValue(const char* value, std::size_t valueLen)
+    {
+        if (valueLen == 4 && equalsIgnoreCaseAscii(value, "left", 4))
+            return font::LEFT_JUSTIFIED;
+        if (valueLen == 6 && equalsIgnoreCaseAscii(value, "center", 6))
+            return font::CENTER_JUSTIFIED;
+        if (valueLen == 5 && equalsIgnoreCaseAscii(value, "right", 5))
+            return font::RIGHT_JUSTIFIED;
+        return -1;
+    }
+
+    /**
+     * @brief 提取 EML 标签内容（"{~" 之后、'}' 之前）的 align 属性
+     *
+     * 与 ERA 一致：align 属性对颜色标签（{~red align=center}）与复合标签
+     * （{~text color=Red align=center}）均生效。
+     *
+     * @return font::EJustify（左/中/右）；标签不含 align 属性返回 -1
+     */
+    inline int parseEmlAlign(const char* code, std::size_t len)
+    {
+        const char* value = nullptr;
+        std::size_t valueLen = 0;
+        if (!findEmlAttr(code, len, "align", 5, value, valueLen))
+            return -1;
+        return parseAlignAttrValue(value, valueLen);
+    }
+
+    /** @brief 首个 token 长度（空格为界）：ERA EML 中色名/十六进制颜色后可直接跟属性 */
+    inline std::size_t firstTokenLength(const char* code, std::size_t len)
+    {
+        std::size_t n = 0;
+        while (n < len && code[n] != ' ')
+            ++n;
+        return n;
+    }
+
+    /** @brief 向行缓冲注入行对齐标签（自动折行时继承对齐状态，供下一行预处理解析） */
+    inline void appendAlignTag(std::string& buf, int align)
+    {
+        switch (align)
+        {
+        case font::LEFT_JUSTIFIED:   buf.append("{~text align=left}");   break;
+        case font::CENTER_JUSTIFIED: buf.append("{~text align=center}"); break;
+        case font::RIGHT_JUSTIFIED:  buf.append("{~text align=right}");  break;
+        }
+    }
+
     /** @brief 解析简单十进制整数（可带负号）；失败时 value 不变并返回 false */
     inline bool parseIntValue(const char*& p, const char* end, int& value)
     {
@@ -436,9 +485,9 @@ namespace H3FontExtension
     }
 
     /**
-     * @brief 增量更新颜色状态（扫描追加到行缓冲的内容）
+     * @brief 增量更新颜色与对齐状态（扫描追加到行缓冲的内容）
      *
-     * 追踪 {~...} / { / } 的状态变化，维护"当前行末尾活跃的颜色状态"，
+     * 追踪 {~...} / { / } 的状态变化，维护"当前行末尾活跃的颜色与对齐状态"，
      * 供折行时向下一行继承。相比每次折行重扫整个行缓冲（O(n²)），
      * 增量扫描只处理新追加的片段，总复杂度 O(n)。
      *
@@ -446,8 +495,10 @@ namespace H3FontExtension
      * @param end             扫描终点
      * @param activeTag       [in/out] 活跃的自定义颜色标签（含大括号）
      * @param highlightActive [in/out] 活跃的高亮状态
+     * @param activeAlign     [in/out] 活跃的行对齐（font::EJustify；-1 = 默认）
      */
-    inline void updateColorState(bool colorEnabled, const char* p, const char* end, std::string& activeTag, bool& highlightActive)
+    inline void updateColorState(bool colorEnabled, const char* p, const char* end,
+        std::string& activeTag, bool& highlightActive, int& activeAlign)
     {
         while (p < end)
         {
@@ -471,24 +522,35 @@ namespace H3FontExtension
                 p += 2;
                 while (p < end && *p != '}')
                     ++p;
+
+                const char* const contentEnd = p; // 标签内容结束（不含 '}'）
                 if (p < end && *p == '}')
                     ++p;
 
-                // 内嵌图片标签 {~>...}：不影响颜色状态
+                // 内嵌图片标签 {~>...}：不影响颜色/对齐状态
                 const bool isImage = (p - start > 2) && start[2] == '>';
                 if (isImage)
                 {
-                    // 保持当前颜色状态
-                }
-                else if (colorEnabled)
-                {
-                    activeTag.assign(start, p - start);
-                    highlightActive = false;
+                    // 保持当前状态
                 }
                 else
                 {
-                    highlightActive = true;
-                    activeTag.clear();
+                    // align 属性独立于颜色开关（ERA 语义：颜色标签也可携带 align）
+                    const int tagAlign = parseEmlAlign(start + 2,
+                        static_cast<std::size_t>(contentEnd - start - 2));
+                    if (tagAlign >= 0)
+                        activeAlign = tagAlign;
+
+                    if (colorEnabled)
+                    {
+                        activeTag.assign(start, p - start);
+                        highlightActive = false;
+                    }
+                    else
+                    {
+                        highlightActive = true;
+                        activeTag.clear();
+                    }
                 }
             }
             else if (*p == '{')
@@ -499,8 +561,10 @@ namespace H3FontExtension
             }
             else if (*p == '}')
             {
+                // ERA 语义：'}' 关闭属性块，颜色/对齐恢复默认
                 highlightActive = false;
                 activeTag.clear();
+                activeAlign = -1;
                 ++p;
             }
             else
@@ -533,6 +597,7 @@ namespace H3FontExtension
     {
         dst.line_width = src.line_width;
         dst.text.clear();
+        dst.align = -1;
         dst.stops.clear();
         dst.stops.reserve(4); // 典型行的颜色切换次数很少，避免小规模多次扩容
         dst.advances.clear();
@@ -549,6 +614,17 @@ namespace H3FontExtension
         dst.advances.reserve(len);
 
         DWORD curColor = default_color;
+
+        // 行对齐跟踪：ERA 语义取行首文本块的对齐（行首 = 第一个可见字符所在块），
+        // 行中间的对齐标签不影响本行，仅通过拆行状态继承到后续行
+        int curAlign = -1;
+        bool alignLocked = false;
+        auto setAlign = [&](int align)
+        {
+            curAlign = align;
+            if (!alignLocked)
+                dst.align = align;
+        };
 
         for (std::size_t i = 0; i < len; )
         {
@@ -582,6 +658,13 @@ namespace H3FontExtension
                         continue;
                     }
 
+                    // align 属性：颜色标签（{~red align=center}）与 EML 复合标签均生效；
+                    // {~}（空标签）关闭属性块，恢复默认对齐
+                    if (codeLen == 0)
+                        setAlign(-1);
+                    else if (const int tagAlign = parseEmlAlign(raw.data() + codeStart, codeLen); tagAlign >= 0)
+                        setAlign(tagAlign);
+
                     // 仅在颜色功能开启时解析自定义颜色值，否则等同高亮 {
                     if (colorEnabled)
                     {
@@ -602,7 +685,7 @@ namespace H3FontExtension
                 continue;
             }
 
-            // ============ '}' —— 恢复默认颜色 ============
+            // ============ '}' —— 恢复默认颜色与对齐 ============
             if (code == '}')
             {
                 if (curColor != default_color)
@@ -610,11 +693,15 @@ namespace H3FontExtension
                     curColor = default_color;
                     dst.stops.push_back({ dst.text.size(), curColor });
                 }
+                setAlign(-1);
                 ++i;
                 continue;
             }
 
             // ============ 可见字符：拷贝到 clean text（同时预计算步进宽度） ============
+            // 首个可见字符出现后锁定行对齐（行首块语义）
+            alignLocked = true;
+
             if (isSingleByte(code))
             {
                 dst.text.push_back(static_cast<char>(code));
@@ -676,13 +763,14 @@ namespace H3FontExtension
         std::string lineBuf;
         int line_width = 0;
 
-        // 当前行末尾的活跃颜色状态（随追加内容增量更新）
+        // 当前行末尾的活跃颜色/对齐状态（随追加内容增量更新）
         std::string activeTag;
         bool highlightActive = false;
+        int activeAlign = -1;
 
         // 推送当前行
-        // inherit = true ：自动折行，颜色状态继承到下一行
-        // inherit = false：显式换行符，颜色状态重置
+        // inherit = true ：自动折行，颜色/对齐状态继承到下一行
+        // inherit = false：显式换行符，状态重置
         auto pushLine = [&](bool inherit)
         {
             lines.push_back({ std::move(lineBuf), line_width });
@@ -691,8 +779,20 @@ namespace H3FontExtension
 
             if (inherit)
             {
+                // 对齐标签先注入、颜色标签后注入（避免 align 标签把继承的颜色重置为默认）
+                if (activeAlign >= 0)
+                {
+                    const char* alignValue = nullptr;
+                    std::size_t alignValueLen = 0;
+                    const bool tagHasAlign = activeTag.size() >= 3
+                        && findEmlAttr(activeTag.data() + 2, activeTag.size() - 2,
+                            "align", 5, alignValue, alignValueLen);
+                    if (!tagHasAlign)
+                        appendAlignTag(lineBuf, activeAlign);
+                }
+
                 if (!activeTag.empty())
-                    lineBuf = activeTag;
+                    lineBuf += activeTag;
                 else if (highlightActive)
                     lineBuf.push_back('{');
             }
@@ -700,6 +800,7 @@ namespace H3FontExtension
             {
                 activeTag.clear();
                 highlightActive = false;
+                activeAlign = -1;
             }
         };
 
@@ -793,7 +894,7 @@ namespace H3FontExtension
 
                     lineBuf.append(wordStart, prefixLen);
                     line_width += wordWidth;
-                    updateColorState(colorEnabled, wordStart, blockTagStart, activeTag, highlightActive);
+                    updateColorState(colorEnabled, wordStart, blockTagStart, activeTag, highlightActive, activeAlign);
                 }
 
                 // 图片独占行
@@ -816,7 +917,7 @@ namespace H3FontExtension
             if (wordWidth == 0)
             {
                 // 仍需更新颜色状态，保证跨行继承正确
-                updateColorState(colorEnabled, wordStart, realEnd, activeTag, highlightActive);
+                updateColorState(colorEnabled, wordStart, realEnd, activeTag, highlightActive, activeAlign);
                 szText = (realEnd > wordStart) ? realEnd : (wordStart + 1);
                 continue;
             }
@@ -878,7 +979,7 @@ namespace H3FontExtension
                                 ++p;
                             }
                             lineBuf.append(tagStart, p - tagStart);
-                            updateColorState(colorEnabled, tagStart, p, activeTag, highlightActive);
+                            updateColorState(colorEnabled, tagStart, p, activeTag, highlightActive, activeAlign);
                             continue;
                         }
 
@@ -934,7 +1035,7 @@ namespace H3FontExtension
             // 保留颜色标记原始字节（preprocessLine 将在渲染阶段剥离）
             lineBuf.append(wordStart, static_cast<std::size_t>(realEnd - wordStart));
             line_width += wordWidth;
-            updateColorState(colorEnabled, wordStart, realEnd, activeTag, highlightActive);
+            updateColorState(colorEnabled, wordStart, realEnd, activeTag, highlightActive, activeAlign);
             szText = realEnd;
         }
 

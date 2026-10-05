@@ -412,9 +412,11 @@ namespace H3FontExtension
             if (iY + startY + (rowIdx + 1) * fontHeight > bottomBound)
                 break;
 
-            // 水平对齐
+            // 水平对齐：文本内 align 标签（ERA EML）优先于游戏传入的对齐参数
+            const uint32_t lineAlign = (line.align >= 0)
+                ? static_cast<uint32_t>(line.align) : uAlignFlags;
             int startX = 0;
-            switch (uAlignFlags)
+            switch (lineAlign)
             {
             case font::CENTER_JUSTIFIED: startX = (iBoxWidth - line.line_width) / 2; break; // 居中
             case font::RIGHT_JUSTIFIED:  startX = iBoxWidth - line.line_width;        break; // 右对齐

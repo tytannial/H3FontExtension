@@ -147,14 +147,21 @@ namespace H3FontExtension
             return resolveValue(code, len, fallback, is32bit);
         }
 
-        /** @brief 解析颜色值：十六进制（6/8 位，可带 #）或命名颜色（大小写不敏感） */
+        /**
+         * @brief 解析颜色值：十六进制（6/8 位，可带 #）或命名颜色（大小写不敏感）
+         *
+         * 只取首个 token（空格为界）：ERA 允许颜色标签携带属性
+         * （{~red align=center}），属性部分不参与颜色值解析。
+         */
         DWORD resolveValue(const char* code, std::size_t len, DWORD fallback, bool is32bit) const
         {
+            const std::size_t tokenLen = firstTokenLength(code, len);
+
             DWORD rgb = 0;
-            if (parseHexColorCode(code, len, rgb))
+            if (parseHexColorCode(code, tokenLen, rgb))
                 return is32bit ? rgb : static_cast<DWORD>(rgb888ToRgb565(rgb));
 
-            std::string name(code, len);
+            std::string name(code, tokenLen);
             for (char& c : name)
                 c = asciiToLower(c);
             const auto it = gTextColorMap.find(name);

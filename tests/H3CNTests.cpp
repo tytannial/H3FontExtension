@@ -72,11 +72,14 @@ namespace
                 len = valueLen;
             }
 
+            // 与生产实现一致：色名/十六进制只取首个 token（属性以空格分隔）
+            const std::size_t tokenLen = firstTokenLength(code, len);
+
             DWORD rgb = 0;
-            if (parseHexColorCode(code, len, rgb))
+            if (parseHexColorCode(code, tokenLen, rgb))
                 return is32bit ? rgb : static_cast<DWORD>(rgb888ToRgb565(rgb));
 
-            if (len == 3 && equalsIgnoreCaseAscii(code, "red", 3))
+            if (tokenLen == 3 && equalsIgnoreCaseAscii(code, "red", 3))
                 return 0x00FF0000;
             return fallback;
         }
@@ -285,19 +288,21 @@ namespace
     {
         std::string tag;
         bool highlight = false;
+        int align = -1;
 
         const char seg1[] = "{~red}";
-        updateColorState(true, seg1, seg1 + 6, tag, highlight);
+        updateColorState(true, seg1, seg1 + 6, tag, highlight, align);
         CHECK(tag == "{~red}");
         CHECK(!highlight);
+        CHECK(align == -1);
 
         const char seg2[] = "}";
-        updateColorState(true, seg2, seg2 + 1, tag, highlight);
+        updateColorState(true, seg2, seg2 + 1, tag, highlight, align);
         CHECK(tag.empty());
         CHECK(!highlight);
 
         const char seg3[] = "{";
-        updateColorState(true, seg3, seg3 + 1, tag, highlight);
+        updateColorState(true, seg3, seg3 + 1, tag, highlight, align);
         CHECK(tag.empty());
         CHECK(highlight);
 
@@ -305,9 +310,73 @@ namespace
         tag = "stale";
         highlight = false;
         const char seg4[] = "{~red}";
-        updateColorState(false, seg4, seg4 + 6, tag, highlight);
+        updateColorState(false, seg4, seg4 + 6, tag, highlight, align);
         CHECK(tag.empty());
         CHECK(highlight);
+
+        // align 属性独立于颜色开关
+        const char seg5[] = "{~text color=Red align=center}";
+        updateColorState(false, seg5, seg5 + sizeof(seg5) - 1, tag, highlight, align);
+        CHECK(align == font::CENTER_JUSTIFIED);
+
+        // '}' 恢复默认对齐
+        const char seg6[] = "}";
+        updateColorState(true, seg6, seg6 + 1, tag, highlight, align);
+        CHECK(align == -1);
+    }
+
+    void testEmlAlign()
+    {
+        // ERA 语义：颜色标签也可携带 align 属性
+        CHECK(parseEmlAlign("text color=Red align=center", 27) == font::CENTER_JUSTIFIED);
+        CHECK(parseEmlAlign("red align=right", 15) == font::RIGHT_JUSTIFIED);
+        CHECK(parseEmlAlign("red", 3) == -1);
+
+        // 行首对齐标签：写入 CleanLine.align 并从纯净文本中剥离
+        TextLineStruct src;
+        src.text = "{~text align=center}ab";
+        src.line_width = 2;
+
+        CleanLine clean;
+        preprocessLine(test_width{}, test_colors_eml{}, test_images{}, true, src, 0x00111111, 0x00222222, true, clean);
+        CHECK(clean.text == "ab");
+        CHECK(clean.align == font::CENTER_JUSTIFIED);
+
+        // 色名 + align 属性：颜色与对齐同时解析
+        TextLineStruct src2;
+        src2.text = "{~red align=right}ab";
+        src2.line_width = 2;
+
+        CleanLine clean2;
+        preprocessLine(test_width{}, test_colors_eml{}, test_images{}, true, src2, 0x00111111, 0x00222222, true, clean2);
+        CHECK(clean2.text == "ab");
+        CHECK(clean2.align == font::RIGHT_JUSTIFIED);
+        CHECK(clean2.stops.size() == 1);
+        if (clean2.stops.size() == 1)
+            CHECK(clean2.stops[0].color == 0x00FF0000);
+
+        // 行中间的对齐标签不影响本行（ERA 行首块语义）
+        TextLineStruct src3;
+        src3.text = "ab{~text align=right}cd";
+        src3.line_width = 4;
+
+        CleanLine clean3;
+        preprocessLine(test_width{}, test_colors_eml{}, test_images{}, true, src3, 0x00111111, 0x00222222, true, clean3);
+        CHECK(clean3.text == "abcd");
+        CHECK(clean3.align == -1);
+    }
+
+    void testAlignInherit()
+    {
+        // 自动折行时行对齐状态继承到下一行（以标签形式注入、不占宽度）
+        std::vector<TextLineStruct> lines;
+        splitTextIntoLines(test_width{}, test_images{}, true, "{~text align=center}aaaa bbbb", 6, lines);
+        CHECK(lines.size() == 2);
+        if (lines.size() == 2)
+        {
+            CHECK(lines[0].text == "{~text align=center}aaaa");
+            CHECK(lines[1].text == "{~text align=center}bbbb");
+        }
     }
 
     void testParseHexColorCode()
@@ -544,6 +613,8 @@ int main()
     testPreprocessColors();
     testColorDisabled();
     testUpdateColorState();
+    testEmlAlign();
+    testAlignInherit();
     testParseHexColorCode();
     testFindEmlAttr();
     testEmlTagSkipping();
