@@ -8,6 +8,7 @@
 
 #include <Windows.h>
 #include <cstring>
+#include <utility>
 
 namespace H3FontExtension
 {
@@ -158,15 +159,16 @@ namespace H3FontExtension
 
     extFont::extFont(const char* lpFileName, int iHeight, int iWidth, bool bBold, bool bAntiAlias,
         int iMarginLeft, int iMarginRight, int iMarginBottom, int iLineSpacing, bool bDrawShadow,
-        bool bOriginalAscii)
+        bool bOriginalAscii, bool bPreloadCommon)
     {
         Load(lpFileName, iHeight, iWidth, bBold, bAntiAlias,
-            iMarginLeft, iMarginRight, iMarginBottom, iLineSpacing, bDrawShadow, bOriginalAscii);
+            iMarginLeft, iMarginRight, iMarginBottom, iLineSpacing, bDrawShadow, bOriginalAscii,
+            bPreloadCommon);
     }
 
     bool extFont::Load(const char* fontName, int iHeight, int iWidth, bool bBold, bool bAntiAlias,
         int iMarginLeft, int iMarginRight, int iMarginBottom, int iLineSpacing, bool bDrawShadow,
-        bool bOriginalAscii)
+        bool bOriginalAscii, bool bPreloadCommon)
     {
         this->height = static_cast<int8_t>(iHeight); // 核心字形高度（不含底部边距）
         this->width = iWidth;
@@ -178,6 +180,7 @@ namespace H3FontExtension
         this->line_spacing = iLineSpacing;
         this->draw_shadow = bDrawShadow;
         this->original_ascii = bOriginalAscii;
+        this->preload_common = bPreloadCommon;
         this->glyph_width = iMarginLeft + iWidth + iMarginRight;
 
         const int bufferWidth = glyph_width;
@@ -223,7 +226,81 @@ namespace H3FontExtension
             }
         }
 
+        // 可选：按当前代码页预渲染常用字符（消除首次显示中文的逐字光栅化停顿）
+        if (bPreloadCommon)
+            preloadCommonGlyphs();
+
         return true;
+    }
+
+    /** @brief 当前代码页的常用双字节码位区间（按编码字节序，0 = 无预置） */
+    static std::pair<uint32_t, uint32_t> commonCharRange(uint32_t codePage)
+    {
+        switch (codePage)
+        {
+        case 936: return { 0xB0A1, 0xD7F9 }; // GBK 一级字库（常用汉字 3755）
+        case 950: return { 0xA440, 0xC67E }; // Big5 第一字区（常用字约 5400）
+        case 932: return { 0x889F, 0x9872 }; // Shift-JIS JIS 第一水准汉字约 2965
+        case 949: return { 0xB0A1, 0xC8FE }; // UHC 常用谚文 2350 音节
+        default:  return { 0, 0 };
+        }
+    }
+
+    /**
+     * @brief 按当前代码页预渲染常用字符（详见头文件声明）
+     *
+     * 范围 = 单字节可转换字符 + 当前代码页的常用双字节码位区间；
+     * 区间内的非法码位由转换表过滤，代码页无预置区间时仅预渲染单字节字符。
+     */
+    void extFont::preloadCommonGlyphs()
+    {
+        if (!rasterizer || !glyph_cache)
+            return;
+
+        const DWORD startTick = ::GetTickCount();
+        int glyphCount = 0;
+
+        // 单字节可转换字符（可打印 ASCII、半角片假名、欧元符号等）
+        for (int c = 0x20; c <= 0xFF; ++c)
+        {
+            if (gLeadByteTable[c] != 0)
+                continue;
+            if (GetGlyphAlpha(static_cast<wchar_t>(c)))
+                ++glyphCount;
+            GetAdvanceWidth(static_cast<wchar_t>(c));
+        }
+
+        // 常用双字节区（按编码字节区间；同一 lead 内 trail 数值单调，端点对齐标准常用区）
+        const auto [rangeFirst, rangeLast] = commonCharRange(gCodePage);
+        if (rangeFirst != 0)
+        {
+            for (int lead = 0; lead <= 0xFF; ++lead)
+            {
+                if (gLeadByteTable[lead] == 0)
+                    continue;
+                for (int trail = 0; trail <= 0xFF; ++trail)
+                {
+                    const uint32_t code = (lead << 8) | trail;
+                    if (code < rangeFirst || code > rangeLast)
+                        continue;
+
+                    const wchar_t wch = gDBCSWideTable[code];
+                    if (!wch)
+                        continue;
+                    if (GetGlyphAlpha(wch))
+                        ++glyphCount;
+                    GetAdvanceWidth(wch);
+                }
+            }
+        }
+        else
+        {
+            logInfo("代码页 %u 无预置常用字符区，仅预渲染单字节字符",
+                static_cast<unsigned>(gCodePage));
+        }
+
+        logInfo("字形预渲染完成：%d 个字符，耗时 %u ms", glyphCount,
+            static_cast<unsigned>(::GetTickCount() - startTick));
     }
 
     const uint8_t* extFont::GetGlyphAlpha(wchar_t ch)

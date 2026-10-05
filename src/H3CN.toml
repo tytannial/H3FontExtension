@@ -38,6 +38,8 @@ BoxWidthMax    = -1     # 用于限制最大弹出提示框宽度(大于256生�
 #   true  = ASCII 字符（0x20-0x7E，含空格/英文/数字/标点）沿用游戏 .fnt 自带的
 #           位图字形与间距，仅 GBK 汉字使用系统字体渲染
 #   false = 全部字符（包括 ASCII）都用 ExtFont 指定的系统字体渲染
+# PreloadCommon: 是否预渲染当前字符集（CodePage）的常用字符（默认 false）
+#   开启可消除首次显示中文的逐字渲染停顿，代价是字体加载耗时与内存占用增加
 
 [[Fonts]]
 Name = "tiny.fnt"

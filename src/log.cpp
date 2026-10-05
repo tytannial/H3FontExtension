@@ -1,28 +1,25 @@
 //===----------------------------------------------------------------------===//
 // 日志：写入插件 DLL 同目录的 H3CN.log（UTF-8）
 //
-// 仅保留最后一次运行的日志：initLog 时截断文件；
-// 每次写入独立开关文件，调用频率低（初始化/错误路径），无需持有句柄。
+// 仅保留最后一次运行的日志：initLog 时截断文件并持有句柄；
+// 写入直接复用句柄（诊断日志可能高频写入，避免每行开关文件）。
+// DLL_PROCESS_DETACH 时经 shutdownLog 关闭句柄。
 //===----------------------------------------------------------------------===//
 
 #include "log.h"
 
 #include <cstdarg>
 #include <cstdio>
-#include <cwchar>
 
 namespace H3FontExtension
 {
-    /** @brief 日志文件完整路径（initLog 成功后有效） */
-    static wchar_t gLogPath[MAX_PATH] = {};
+    /** @brief 日志文件句柄（initLog 成功后有效，INVALID_HANDLE_VALUE = 不可用） */
+    static HANDLE gLogFile = INVALID_HANDLE_VALUE;
 
-    /** @brief 日志是否可用（定位 / 拼接路径成功） */
-    static bool gLogReady = false;
-
-    /** @brief 实际写入（带时间戳与级别；gLogReady 为 false 时为空操作） */
+    /** @brief 实际写入（带时间戳与级别；句柄无效时为空操作） */
     static void writeLog(const char* level, const char* format, va_list args)
     {
-        if (!gLogReady)
+        if (gLogFile == INVALID_HANDLE_VALUE)
             return;
 
         char message[1024] = {};
@@ -39,17 +36,10 @@ namespace H3FontExtension
         if (lineLen <= 0)
             return;
 
-        const HANDLE file = ::CreateFileW(gLogPath, FILE_APPEND_DATA,
-            FILE_SHARE_READ | FILE_SHARE_WRITE, nullptr, OPEN_ALWAYS,
-            FILE_ATTRIBUTE_NORMAL, nullptr);
-        if (file == INVALID_HANDLE_VALUE)
-            return;
-
         const DWORD toWrite = static_cast<DWORD>(
             (lineLen < static_cast<int>(sizeof(line))) ? lineLen : static_cast<int>(sizeof(line)) - 1);
         DWORD written = 0;
-        ::WriteFile(file, line, toWrite, &written, nullptr);
-        ::CloseHandle(file);
+        ::WriteFile(gLogFile, line, toWrite, &written, nullptr);
     }
 
     void initLog(HMODULE hModule)
@@ -66,17 +56,24 @@ namespace H3FontExtension
         if (::wcscat_s(path, L"H3CN.log") != 0)
             return;
 
-        ::wcscpy_s(gLogPath, path);
-
-        // 仅保留最后一次运行的日志：启动时截断旧内容
-        const HANDLE file = ::CreateFileW(gLogPath, GENERIC_WRITE,
+        // 仅保留最后一次运行的日志：CREATE_ALWAYS 截断旧内容并保持句柄
+        // （FILE_APPEND_DATA 权限下每次写入自动追加到文件尾）
+        gLogFile = ::CreateFileW(path, FILE_APPEND_DATA,
             FILE_SHARE_READ | FILE_SHARE_WRITE, nullptr, CREATE_ALWAYS,
             FILE_ATTRIBUTE_NORMAL, nullptr);
-        if (file != INVALID_HANDLE_VALUE)
-            ::CloseHandle(file);
+        if (gLogFile == INVALID_HANDLE_VALUE)
+            return;
 
-        gLogReady = true;
         logInfo("=== H3FontExtension 日志开始 ===");
+    }
+
+    void shutdownLog()
+    {
+        if (gLogFile != INVALID_HANDLE_VALUE)
+        {
+            ::CloseHandle(gLogFile);
+            gLogFile = INVALID_HANDLE_VALUE;
+        }
     }
 
     void logInfo(const char* format, ...)

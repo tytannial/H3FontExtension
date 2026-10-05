@@ -1,5 +1,6 @@
 #include "H3FontExtension.h"
 #include "hook/binkw32hack.h"
+#include "log.h"
 
 static bool gPluginOn = false;
 
@@ -51,6 +52,11 @@ BOOL APIENTRY DllMain(HMODULE hModule, DWORD ul_reason_for_call, LPVOID /*lpRese
 
         if (isSupportedGame())
             H3FontExtension::init(hModule, getGameEntryPoint());
+    }
+    else if (DLL_PROCESS_DETACH == ul_reason_for_call)
+    {
+        // 关闭日志句柄（正常退出路径；TerminateProcess 下不执行）
+        H3FontExtension::shutdownLog();
     }
     return TRUE;
 }

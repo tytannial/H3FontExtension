@@ -493,7 +493,8 @@ namespace H3FontExtension
                         std::max((*fontCfg)["MarginBottom"].value_or(0), 0),
                         std::max((*fontCfg)["LineSpacing"].value_or(0), 0),
                         (*fontCfg)["DrawShadow"].value_or(true),
-                        (*fontCfg)["OriginalAscii"].value_or(true));
+                        (*fontCfg)["OriginalAscii"].value_or(true),
+                        (*fontCfg)["PreloadCommon"].value_or(false));
                     if (!extFont.IsLoaded())
                     {
                         logError("字体 %s 扩展字库加载失败（系统字体 %s），该条目已跳过",

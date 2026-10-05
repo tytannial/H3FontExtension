@@ -11,6 +11,7 @@
 #include "textLayoutCore.h"
 
 #include <algorithm>
+#include <cstring>
 #include <unordered_map>
 #include <utility>
 
@@ -171,10 +172,58 @@ namespace H3FontExtension
         }
     };
 
+    /** @brief FNV-1a 64 位定长字节哈希（用于非零结尾的标签片段） */
+    static uint64_t fnv1aHashN(const char* data, std::size_t len)
+    {
+        uint64_t h = 0xcbf29ce484222325ULL;
+        for (std::size_t i = 0; i < len; ++i)
+        {
+            h ^= static_cast<uint8_t>(data[i]);
+            h *= 0x100000001b3ULL;
+        }
+        return h;
+    }
+
+    /**
+     * @brief 图片标签解析缓存（拆行/测量/预处理会重复解析同一标签）
+     *
+     * 固定 64 槽直接映射（无锁、无无限增长）：命中时零字符串分配；
+     * 未命中时解析一次并存入槽位。
+     */
+    static bool parseInlineImageTagCached(const char* code, std::size_t len, inlineImageSpec& spec)
+    {
+        static constexpr std::size_t CacheSize = 64;
+        struct cacheEntry
+        {
+            uint64_t hash = 0;
+            std::string key;
+            bool valid = false;
+            inlineImageSpec spec;
+        };
+        static cacheEntry cache[CacheSize];
+
+        const uint64_t hash = fnv1aHashN(code, len);
+        cacheEntry& slot = cache[hash % CacheSize];
+        if (slot.hash == hash && slot.key.size() == len
+            && std::memcmp(slot.key.data(), code, len) == 0)
+        {
+            spec = slot.spec;
+            return slot.valid;
+        }
+
+        inlineImageSpec parsed;
+        const bool ok = parseInlineImageTag(code, len, parsed);
+        slot.hash = hash;
+        slot.key.assign(code, len);
+        slot.valid = ok;
+        slot.spec = std::move(parsed);
+        return ok;
+    }
+
     /**
      * @brief 解析并准备内嵌图片锚点公共数据（生产实现）
      *
-     * 流程：解析 {~>...} 标签 → 加载 DEF（带缓存）→ 查询帧尺寸 →
+     * 流程：解析 {~>...} 标签（带解析缓存）→ 加载 DEF（带缓存）→ 查询帧尺寸 →
      * 按 NBSP 占位宽度（fillChars = ceil(帧宽 / NBSP 宽)）填充锚点。
      *
      * @return 解析或资源加载失败返回 false（调用方按零宽跳过）
@@ -182,7 +231,7 @@ namespace H3FontExtension
     static bool prepareImageAnchor(const fontExt* pFont, const char* code, std::size_t len, imageAnchor& anchor)
     {
         inlineImageSpec spec;
-        if (!parseInlineImageTag(code, len, spec))
+        if (!parseInlineImageTagCached(code, len, spec))
             return false;
 
         CSprite* sprite = loadSpriteCached(spec.defName);

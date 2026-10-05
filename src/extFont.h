@@ -53,6 +53,7 @@ namespace H3FontExtension
         int    glyph_width = 0;      ///< DIB 缓冲区宽度 = margin_left + width + margin_right
         bool   draw_shadow = true;   ///< 是否绘制阴影
         bool   original_ascii = true;///< ASCII 字符（0x20-0x7E）是否使用原版 .fnt 位图字体
+        bool   preload_common = false;///< 是否预渲染当前代码页常用字符（消除首次显示停顿）
 
         /** @brief 返回有效字形高度（含底部边距） */
         int EffectiveHeight() const { return height + margin_bottom; }
@@ -78,10 +79,11 @@ namespace H3FontExtension
          * @param iLineSpacing  行间距（增加行与行之间的额外空白）
          * @param bDrawShadow   是否绘制阴影
          * @param bOriginalAscii ASCII 字符是否使用原版 .fnt 位图字体
+         * @param bPreloadCommon 是否预渲染当前代码页常用字符（默认关闭）
          */
         extFont(const char* lpFileName, int iHeight, int iWidth, bool bBold, bool bAntiAlias,
             int iMarginLeft, int iMarginRight, int iMarginBottom, int iLineSpacing, bool bDrawShadow,
-            bool bOriginalAscii);
+            bool bOriginalAscii, bool bPreloadCommon = false);
 
         ~extFont() = default;
 
@@ -97,7 +99,7 @@ namespace H3FontExtension
          */
         bool Load(const char* fontName, int iHeight, int iWidth, bool bBold, bool bAntiAlias,
             int iMarginLeft, int iMarginRight, int iMarginBottom, int iLineSpacing, bool bDrawShadow,
-            bool bOriginalAscii);
+            bool bOriginalAscii, bool bPreloadCommon = false);
 
         /**
          * @brief DBCS 双字节 → wchar_t 转换（查全局转换表）
@@ -145,6 +147,13 @@ namespace H3FontExtension
         int GetAdvanceWidth(wchar_t ch);
 
     private:
+        /**
+         * @brief 按当前代码页预渲染常用字符（单字节可转换字符 + 代码页常用双字节区）
+         *
+         * 由 Load 在 PreloadCommon 开启时调用；字形生成结果进入常规字形/宽度缓存。
+         */
+        void preloadCommonGlyphs();
+
         /**
          * @brief 字形位图分配器
          *
