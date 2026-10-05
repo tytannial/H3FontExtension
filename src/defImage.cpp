@@ -125,6 +125,10 @@ namespace H3FontExtension
 
         // 加载失败也写入缓存（nullptr），避免每帧反复命中资源系统
         CSprite* sprite = ResourceManager::GetSprite(defName.c_str());
+
+        // GetSprite 命中资源缓存时递增 ReferenceCount；本缓存首次加载后
+        // 持有一次永久引用（不 Release），保证 sprite 在进程生命周期内稳定，
+        // 不会因资源系统清理而悬空（与 ERA Graph.pas 的 LoadedResources 策略一致）
         cache.emplace(defName, sprite);
         return sprite;
     }
