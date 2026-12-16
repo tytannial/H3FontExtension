@@ -88,9 +88,9 @@ namespace H3FontExtension
         // 根据游戏的图像模式初始化图像渲染函数指针
         updateBitMode();
 
-        // ERA 共存适配：DDraw 初始化时机晚于 ERA 主模块加载，复核环境并检测 Hook 覆盖
-        // （原版环境不执行任何 ERA 专属逻辑）
-        onDirectDrawInitEraCompat();
+        // ERA 共存适配：DDraw 初始化时尝试检测 ERA 是否已挂载（原版环境不执行）
+        if (gEraCompatPending)
+            onDirectDrawInitEraCompat();
 
         const auto maxWidth = getScreenWidth(gPatcher) - 64 * 2;
         if (gBoxWidthMax < 0)
@@ -173,6 +173,7 @@ namespace H3FontExtension
                 *(fileName + 1) = L'\0';
                 // 插件（BinkW32 代理）位于游戏根目录：登记游戏目录，供 PNG 覆盖帧查找
                 setSpriteBaseDir(configPath);
+                setEraGameDir(configPath);
                 ::wcscat_s(configPath, L"H3CN.toml");
             }
         }
@@ -253,23 +254,16 @@ namespace H3FontExtension
         // 字体加载后挂载扩展字库（0x55BAE0 为 __fastcall(const char*)：ECX 传字体名）
         gPluginInstance->WriteHiHook(0x55BAE0, SPLICE_, EXTENDED_, FASTCALL1, H3Font_Load_Hook);
 
-        // 文本渲染与布局 Hook（前 3 个与 ERA 不冲突，立即安装）
+        // 文本渲染与布局 Hook：所有环境都按原版时序立即安装。
+        // 若 ERA 随后挂载并覆盖测量入口，绘制时检测到后再重装到其 Hook 链外层。
         installImmediateTextHooks();
+        installMeasureHooks();
 
-        // 测量 Hook（0x4B5580/5680/56F0/5770/57E0/58F0）：
-        //   原版 —— 立即安装，保持原版启动时序；
-        //   ERA  —— 由 ensureEraCompatibility() 在首次绘制时安装：ERA Rainbow 在
-        //           OnAfterWoG 用独立引擎覆盖这些地址，延迟安装可确保位于其链外层
-        //           （详见 eraCompat.h 的策略说明）。
-        if (!isEraEnvironment() && installMeasureHooks())
-            logInfo("测量 Hook 已随初始化立即安装（原版时序）");
-
-        // 采集 Hook 首字节与 wogcn 宽度补丁快照（供运行期覆盖检测/宽度恢复）
+        // 采集全部 Hook 入口跳转指令与 wogcn 宽度补丁快照（供 ERA 挂载检测/宽度恢复）
         captureEraCompatSnapshots();
 
-        logInfo("初始化完成：%s", isEraEnvironment()
-            ? "基础 Hook 已注册（测量 Hook 将于首次绘制时安装）"
-            : "全部 Hook 已注册（原版时序）");
+        logInfo("初始化完成：全部文本 Hook 已按原版时序注册%s",
+            gEraCompatPending ? "（ERA 兼容将在检测到挂载后激活）" : "");
         return true;
     }
 

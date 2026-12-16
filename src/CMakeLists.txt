@@ -11,6 +11,8 @@ add_library(H3CN SHARED
     emlParser.h
     eraCompat.cpp
     eraCompat.h
+    eraText.cpp
+    eraText.h
     extFont.cpp
     extFont.h
     glyphRasterizer.cpp

@@ -5,18 +5,55 @@
 #include "eraCompat.h"
 
 #include "H3FontExtensionInternal.h"
+#include "eraText.h"
 #include "log.h"
 
 #include <cstdint>
 #include <cstring>
+#include <cwchar>
 
 namespace H3FontExtension
 {
     /** @brief patcher 实例（initEraCompat 设置） */
     static PatcherInstance* gPluginInstance = nullptr;
 
-    /** @brief 当前运行环境（入口点判定，运行期由 ERA 模块检测复核） */
+    /** @brief 当前运行环境（仅在检测到 ERA 已挂载后切换为 era） */
     static gameEnvironment gEnvironment = gameEnvironment::original;
+
+    /** @brief 是否已检测到 ERA 挂载（候选进程等待检测） */
+    bool gEraCompatPending = false;
+
+    /** @brief ERA Text.OldClosingBracketOpt（单个 } 清空全部打开标签） */
+    static bool gEraOldClosingBracketOpt = false;
+
+    void setEraGameDir(const wchar_t* gameDir)
+    {
+        gEraOldClosingBracketOpt = false;
+        if (!gameDir || !*gameDir)
+            return;
+
+        wchar_t path[MAX_PATH] = {};
+        swprintf_s(path, L"%s\\heroes3.ini", gameDir);
+
+        wchar_t value[32] = {};
+        ::GetPrivateProfileStringW(L"Era", L"Text.OldClosingBracketOpt", L"",
+            value, static_cast<DWORD>(sizeof(value) / sizeof(value[0])), path);
+
+        // ERA TOption.Bool：Trim 后非空且不为 "0" 即 true
+        wchar_t* begin = value;
+        while (*begin == L' ' || *begin == L'\t')
+            ++begin;
+        wchar_t* end = begin + wcslen(begin);
+        while (end > begin && (end[-1] == L' ' || end[-1] == L'\t'))
+            --end;
+        *end = L'\0';
+        gEraOldClosingBracketOpt = (*begin != L'\0' && wcscmp(begin, L"0") != 0);
+    }
+
+    bool isEraOldClosingBracketOpt()
+    {
+        return gEraOldClosingBracketOpt;
+    }
 
     // ============================================================
     // Hook 地址快照与覆盖检测
@@ -36,13 +73,13 @@ namespace H3FontExtension
     };
     constexpr std::size_t kNumTextHooks = sizeof(kTextHookAddrs) / sizeof(kTextHookAddrs[0]);
     constexpr std::size_t kImmediateHookCount = 3; // 前 3 个在 init 中立即安装
+    constexpr std::size_t kHookSnapshotSize = 5;  // E9 + rel32：比较完整跳转指令而非仅首字节
 
-    static uint8_t gHookSnapshot[kNumTextHooks] = {};
+    static uint8_t gHookSnapshot[kNumTextHooks][kHookSnapshotSize] = {};
     static bool gSnapshotCaptured[kNumTextHooks] = {};
     static bool gConflictReported[kNumTextHooks] = {};
     static bool gEraPresenceLogged = false;
     static bool gMeasureHooksInstalled = false;
-    static bool gEraModuleChecked = false; ///< 运行期 ERA 模块复核是否已执行（仅一次）
 
     // ------------------------------------------------------------
     // wogcn 对话框宽度固定补丁的检测与恢复（动态弹出框适配）
@@ -69,6 +106,16 @@ namespace H3FontExtension
         return *reinterpret_cast<volatile const uint8_t*>(addr);
     }
 
+    /** @brief 比较 Hook 入口的完整跳转指令快照 */
+    static bool isHookOverwritten(std::size_t index)
+    {
+        if (!gSnapshotCaptured[index])
+            return false;
+
+        return std::memcmp(reinterpret_cast<const void*>(kTextHookAddrs[index]),
+            gHookSnapshot[index], kHookSnapshotSize) != 0;
+    }
+
     /** @brief 判断地址是否位于指定模块的映射范围内 */
     static bool isAddrInModule(HMODULE module, uintptr_t addr)
     {
@@ -86,6 +133,53 @@ namespace H3FontExtension
 
         const uintptr_t begin = reinterpret_cast<uintptr_t>(base);
         return addr >= begin && addr < begin + nt->OptionalHeader.SizeOfImage;
+    }
+
+    // ============================================================
+    // ERA NameColor API 监听（动态注册的命名颜色）
+    // ============================================================
+
+    /** @brief era.dll 导出的 NameColor 签名 */
+    using eraNameColorFn = void(__stdcall*)(int32_t color32, const char* name);
+
+    static HMODULE findEraModule();
+
+    /**
+     * @brief Hook era.dll!NameColor：记录模组动态注册的颜色后转发原函数
+     *
+     * ERA 的标准颜色在 Rainbow.NameStdColors 中直接写内部字典，不经过该导出；
+     * 这里只需捕获模组通过 Extern.NameColor 注册的额外颜色。
+     */
+    static void __stdcall eraNameColor_Hook(HiHook* h, int32_t color32, const char* name)
+    {
+        if (name && *name)
+            registerEraDynamicColor(name, static_cast<uint32_t>(color32));
+
+        const auto original = reinterpret_cast<eraNameColorFn>(h->GetDefaultFunc());
+        if (original)
+            original(color32, name);
+    }
+
+    static bool gNameColorHookInstalled = false;
+
+    /** @brief 若 era 模块已加载且导出 NameColor，则安装一次监听 Hook */
+    static void installEraNameColorHook()
+    {
+        if (gNameColorHookInstalled || !gPluginInstance)
+            return;
+
+        const HMODULE era = findEraModule();
+        if (!era)
+            return;
+
+        const FARPROC proc = ::GetProcAddress(era, "NameColor");
+        if (!proc)
+            return;
+
+        gPluginInstance->WriteHiHook(reinterpret_cast<uintptr_t>(proc),
+            SPLICE_, EXTENDED_, STDCALL_, eraNameColor_Hook);
+        gNameColorHookInstalled = true;
+        logInfo("已监听 ERA NameColor API（动态命名颜色）");
     }
 
     /** @brief 获取 ERA 主模块句柄（旧部署为 era_.dll，兼容 era.dll 命名） */
@@ -110,7 +204,7 @@ namespace H3FontExtension
         char path[MAX_PATH] = {};
         ::GetModuleFileNameA(era, path, MAX_PATH);
         logInfo("检测到 ERA 模块：%s", path);
-        logInfo("ERA 共存模式：将检测文本 Hook 覆盖情况（旧版 ERA Rainbow 与 patcher_x86 引擎不互通）");
+        logInfo("检测到 ERA 模块已加载且文本 Hook 已挂载，激活 ERA 兼容模式");
     }
 
     /**
@@ -123,16 +217,13 @@ namespace H3FontExtension
     {
         for (std::size_t i = 0; i < kNumTextHooks; ++i)
         {
-            if (!gSnapshotCaptured[i] || gConflictReported[i])
-                continue;
-
-            const uintptr_t addr = kTextHookAddrs[i];
-            const uint8_t now = readCodeByte(addr);
-            if (now == gHookSnapshot[i])
+            if (!gSnapshotCaptured[i] || gConflictReported[i] || !isHookOverwritten(i))
                 continue;
 
             gConflictReported[i] = true;
 
+            const uintptr_t addr = kTextHookAddrs[i];
+            const uint8_t now = readCodeByte(addr);
             uintptr_t target = 0;
             if (now == 0xE9)
             {
@@ -142,16 +233,19 @@ namespace H3FontExtension
             }
 
             const HMODULE era = findEraModule();
-            if (target != 0 && era != nullptr && isAddrInModule(era, target))
+            if (era != nullptr)
             {
-                logError("文本 Hook 0x%08X 已被旧版 ERA（Rainbow）接管（跳转目标 0x%08X 位于 ERA 模块），"
-                    "该地址的字体测量/绘制将由 ERA 逻辑优先处理",
-                    static_cast<unsigned>(addr), static_cast<unsigned>(target));
+                // ERA 的 ApiJack 通过 FastMM 堆上的 SpliceBridge 跳转，目标通常不在
+                // era 模块映射范围内；因此以“era 模块已加载 + 入口被覆盖”为准。
+                logInfo("文本 Hook 0x%08X 已被 ERA 挂载覆盖（跳转目标 0x%08X%s），"
+                    "将重装本插件 Hook 到其链外层",
+                    static_cast<unsigned>(addr), static_cast<unsigned>(target),
+                    (target != 0 && isAddrInModule(era, target)) ? "，位于 ERA 模块" : "");
             }
             else
             {
                 logError("文本 Hook 0x%08X 被外部程序覆盖：首字节 0x%02X -> 0x%02X%s",
-                    static_cast<unsigned>(addr), gHookSnapshot[i], now,
+                    static_cast<unsigned>(addr), gHookSnapshot[i][0], now,
                     target != 0 ? "（跳转指令）" : "");
             }
         }
@@ -164,14 +258,22 @@ namespace H3FontExtension
         gPluginInstance->WriteHiHook(0x4B5530, SPLICE_, DIRECT_, THISCALL_, H3Font_GetStringWidth);
     }
 
-    void captureEraCompatSnapshots()
+    /** @brief 采集全部文本 Hook 入口的跳转指令快照 */
+    static void captureTextHookSnapshots()
     {
-        // 已安装 Hook 首字节快照：供运行期覆盖检测
-        for (std::size_t i = 0; i < kImmediateHookCount; ++i)
+        for (std::size_t i = 0; i < kNumTextHooks; ++i)
         {
-            gHookSnapshot[i] = readCodeByte(kTextHookAddrs[i]);
+            std::memcpy(gHookSnapshot[i],
+                reinterpret_cast<const void*>(kTextHookAddrs[i]),
+                kHookSnapshotSize);
             gSnapshotCaptured[i] = true;
         }
+    }
+
+    void captureEraCompatSnapshots()
+    {
+        // 已安装 Hook 的完整跳转指令快照：供 ERA 挂载检测与覆盖诊断
+        captureTextHookSnapshots();
 
         // 对话框宽度计算指令快照（wogcn 会固定为 0x180；wogcn 由 ERA 运行期
         // LoadLibrary，晚于本插件 DllMain，此处可确保快照为原始指令）
@@ -184,27 +286,35 @@ namespace H3FontExtension
         gDialogWidthSnapshotValid = true;
     }
 
-    bool installMeasureHooks()
+    /** @brief 写入 6 个测量 Hook（不做重复安装保护） */
+    static void writeMeasureHooks()
     {
-        if (gMeasureHooksInstalled)
-            return false;
-        gMeasureHooksInstalled = true;
-
         gPluginInstance->WriteHiHook(0x4B5580, SPLICE_, DIRECT_, THISCALL_, H3Font_GetLineCount);
         gPluginInstance->WriteHiHook(0x4B5680, SPLICE_, DIRECT_, THISCALL_, H3Font_LineWidth);
         gPluginInstance->WriteHiHook(0x4B56F0, SPLICE_, DIRECT_, THISCALL_, H3Font_GetLineWidth);
         gPluginInstance->WriteHiHook(0x4B5770, SPLICE_, DIRECT_, THISCALL_, H3Font_GetWordWidth);
         gPluginInstance->WriteHiHook(0x4B57E0, SPLICE_, DIRECT_, THISCALL_, H3Font_GetLineWrapWidth);
         gPluginInstance->WriteHiHook(0x4B58F0, SPLICE_, DIRECT_, THISCALL_, H3Font_SplitTextIntoLines);
+    }
 
-        // 补采快照：供后续覆盖检测（正常情况下此后不应再被覆盖）
+    bool installMeasureHooks()
+    {
+        if (gMeasureHooksInstalled)
+            return false;
+        gMeasureHooksInstalled = true;
+        writeMeasureHooks();
+        return true;
+    }
+
+    /** @brief 6 个测量 Hook 是否已被 ERA（或其它程序）覆盖 */
+    static bool isAnyMeasureHookOverwritten()
+    {
         for (std::size_t i = kImmediateHookCount; i < kNumTextHooks; ++i)
         {
-            gHookSnapshot[i] = readCodeByte(kTextHookAddrs[i]);
-            gSnapshotCaptured[i] = true;
+            if (isHookOverwritten(i))
+                return true;
         }
-
-        return true;
+        return false;
     }
 
     /**
@@ -241,34 +351,26 @@ namespace H3FontExtension
         }
     }
 
-    /**
-     * @brief 运行期复核 ERA 模块（仅执行一次，入口点误判兜底）
-     *
-     * 入口点未识别出 ERA 但检测到 ERA 模块时切换环境。此时原版路径可能已立即
-     * 安装测量 Hook（会被 ERA OnAfterWoG 覆盖），重置门闩以便在首绘时机重装。
-     */
-    static void refreshEraEnvironmentOnce()
-    {
-        if (gEraModuleChecked)
-            return;
-        gEraModuleChecked = true;
-
-        if (gEnvironment == gameEnvironment::era || findEraModule() == nullptr)
-            return;
-
-        gEnvironment = gameEnvironment::era;
-        gMeasureHooksInstalled = false;
-        logInfo("运行期检测到 ERA 模块：切换为 ERA 共存模式（测量 Hook 将重装到链外层）");
-    }
-
     void initEraCompat(PatcherInstance* instance, uint32_t gameEntryPoint)
     {
         gPluginInstance = instance;
+        installEraNameColorHook();
 
-        const bool era = (gameEntryPoint == EraGameEntryPoint);
-        gEnvironment = era ? gameEnvironment::era : gameEnvironment::original;
-        logInfo("运行环境：%s", era ? "ERA 共存模式" : "原版");
-        logEraPresenceOnce();
+        // 入口点/已加载模块只作为候选线索，真正激活兼容必须等到检测到 ERA 挂载
+        const bool eraEntry = (gameEntryPoint == EraGameEntryPoint);
+        const bool eraLoaded = (findEraModule() != nullptr);
+        gEnvironment = gameEnvironment::original;
+        gEraCompatPending = eraEntry || eraLoaded;
+
+        if (gEraCompatPending)
+        {
+            logInfo("运行环境：ERA 候选（入口点=%s，era 模块已加载=%s），等待检测到 ERA 挂载后激活兼容",
+                eraEntry ? "ERA" : "非 ERA", eraLoaded ? "是" : "否");
+        }
+        else
+        {
+            logInfo("运行环境：原版（未检测到 ERA，兼容模式关闭）");
+        }
     }
 
     bool isEraEnvironment()
@@ -276,29 +378,54 @@ namespace H3FontExtension
         return gEnvironment == gameEnvironment::era;
     }
 
+    /**
+     * @brief 尝试检测 ERA 挂载并在确认后激活兼容
+     *
+     * 判据：era 模块已加载，且 6 个测量 Hook 的入口跳转已被覆盖
+     * （旧版 ERA Rainbow 在 OnAfterWoG 中通过 ApiJack 替换这些入口）。
+     */
+    static bool tryActivateEraCompatibility(const char* reason)
+    {
+        if (!gEraCompatPending)
+            return false;
+        if (findEraModule() == nullptr)
+            return false;
+        installEraNameColorHook();
+        if (!isAnyMeasureHookOverwritten())
+            return false;
+
+        logEraPresenceOnce();
+        detectHookOverwrites();
+
+        gEnvironment = gameEnvironment::era;
+        gEraCompatPending = false;
+
+        // ERA 模式使用规范化后的 EML 标签语义，清空此前按原版语义构建的布局缓存
+        clearLayoutCache();
+
+        // 重装到 ERA Hook 链外层（覆盖 ERA 的跳转），并刷新之后的基线快照
+        writeMeasureHooks();
+        captureTextHookSnapshots();
+        restoreDynamicDialogWidth();
+
+        logInfo("检测到 ERA 已挂载（%s）：已激活 ERA 兼容模式并重装测量 Hook", reason);
+        return true;
+    }
+
     void onDirectDrawInitEraCompat()
     {
-        // ERA 共存适配：DDraw 初始化时机晚于 ERA 主模块加载，复核环境并检测 Hook 覆盖
-        // （原版环境不执行任何 ERA 专属逻辑）
-        refreshEraEnvironmentOnce();
-        if (gEnvironment == gameEnvironment::era)
-        {
-            logEraPresenceOnce();
-            detectHookOverwrites();
-        }
+        if (!gEraCompatPending)
+            return;
+
+        tryActivateEraCompatibility("DirectDraw 初始化");
     }
 
     void ensureEraCompatibility()
     {
-        refreshEraEnvironmentOnce();
-
-        if (gEnvironment != gameEnvironment::era)
+        if (!gEraCompatPending)
             return;
 
-        if (installMeasureHooks())
-            logInfo("测量 Hook 已在首绘时机安装（位于 ERA Hook 链外层）");
-        restoreDynamicDialogWidth();
-        detectHookOverwrites();
+        tryActivateEraCompatibility("文本绘制");
     }
 
 } // namespace H3FontExtension

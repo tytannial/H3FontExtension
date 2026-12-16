@@ -1,10 +1,12 @@
 //===----------------------------------------------------------------------===//
-// ERA 共存适配：运行环境判定、测量 Hook 时序、wogcn 宽度恢复与 Hook 覆盖检测
+// ERA 共存适配：ERA 挂载检测、测量 Hook 重装、wogcn 宽度恢复与 Hook 覆盖检测
 //
 // 旧版 ERA（3.9.x）的 Rainbow 使用独立的 ApiJack/PatchForge Hook 引擎，
 // 不注册到 patcher_x86 全局树，且其文本 Hook 安装时机（OnAfterWoG）晚于本插件
 // （BinkW32 代理，进程启动早期），会直接覆盖同址的 patcher_x86 跳转。
-// 仅 ERA 环境启用上述适配，原版 / HD Mod 的安装时序完全不变。
+// 本插件初始始终按原版时序安装全部 Hook；只有在检测到 ERA 模块已加载且其
+// 文本 Hook 已实际覆盖本插件入口（即 ERA 已挂载）后，才激活 ERA 兼容并重装
+// 测量 Hook。原版 / HD Mod 环境不会进入兼容模式。
 //===----------------------------------------------------------------------===//
 
 #pragma once
@@ -34,6 +36,20 @@ namespace H3FontExtension
     /** @brief 当前是否为 ERA 环境 */
     bool isEraEnvironment();
 
+    /** @brief 登记游戏目录（用于读取 heroes3.ini 的 ERA 文本配置） */
+    void setEraGameDir(const wchar_t* gameDir);
+
+    /** @brief ERA Text.OldClosingBracketOpt（默认 false） */
+    bool isEraOldClosingBracketOpt();
+
+    /**
+     * @brief 是否仍需检测 ERA 挂载
+     *
+     * 仅 ERA 候选进程（ERA 入口点或已加载 era 模块）且尚未检测到挂载时为 true。
+     * 普通环境在初始化后即为 false，绘制热路径只做一次布尔判断，不进入兼容逻辑。
+     */
+    extern bool gEraCompatPending;
+
     /** @brief 安装 ERA 不会覆盖的 3 个文本 Hook（DrawText/单字符宽度/字符串总宽度） */
     void installImmediateTextHooks();
 
@@ -45,22 +61,23 @@ namespace H3FontExtension
     void captureEraCompatSnapshots();
 
     /**
-     * @brief 安装与 ERA Rainbow 重叠的 6 个测量 Hook（幂等）
+     * @brief 按原版时序安装 6 个测量 Hook（初始化时调用一次）
      *
-     * 原版在 init 中调用（保持启动时序）；ERA 由 ensureEraCompatibility
-     * 在首次文本绘制时调用（位于 ERA Hook 链外层，测量结果不被 ERA 接管）。
+     * 若稍后检测到 ERA 挂载并覆盖了这些入口，ensureEraCompatibility()
+     * 会在 ERA Hook 链外层重装。
      * @return 本次调用是否实际执行了安装
      */
     bool installMeasureHooks();
 
-    /** @brief DDraw 初始化后调用：复核环境并检测 Hook 覆盖（原版空操作） */
+    /** @brief DDraw 初始化后调用：尝试检测 ERA 挂载，原版环境为空操作 */
     void onDirectDrawInitEraCompat();
 
     /**
-     * @brief ERA 共存适配入口（首次文本绘制时调用）
+     * @brief 尝试检测 ERA 挂载并激活兼容（文本绘制时调用）
      *
-     * 原版空操作；ERA 环境执行：运行期环境复核、测量 Hook 安装、
-     * wogcn 对话框宽度恢复、Hook 覆盖检测。
+     * 未决候选进程会检查 era 模块与 6 个测量 Hook 是否已被 ERA 覆盖；
+     * 确认挂载后才重装测量 Hook、恢复 wogcn 对话框宽度并清理覆盖日志。
+     * 非 ERA 环境不会调用（调用方以 gEraCompatPending 门控）。
      */
     void ensureEraCompatibility();
 
