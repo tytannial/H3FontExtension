@@ -10,7 +10,7 @@ H3CN是针对与英雄无敌3完全版的汉语字体扩展插件，插件源码
 - 动态计算消息框宽度，使得消息框能够根据游戏内实际显示的文本宽度进行扩展。原版3.1中文版中消息框被固定在了600宽度非常不美观。
 - 允许自定义游戏中9种使用的字体对应的汉字字体。可以定义每种字体的宽高以及字符间距。
 - 兼容32位色图像模式。
-- 兼容 [ERA](https://github.com/ethernidee/era) 文本扩展（EML）：颜色标签（命名色/十六进制/大小写不敏感）、align 对齐、`{~>...}` 内嵌 DEF 图片，并处理 ERA 环境下的 Hook 时序与 wogcn 共存。
+- 兼容 [ERA](https://github.com/ethernidee/era) 文本扩展（EML）：颜色标签（命名色/十六进制/大小写不敏感、嵌套状态栈、原生 `{}` 金色高亮、`{~}` 关闭、RRGGBBAA 透明度、动态 `NameColor` 注册色）、align 对齐、`{~>...}` 内嵌 DEF 图片（block/mirror/valign/height/offset-y、透明 PNG 覆盖帧裁剪），并读取 `heroes3.ini` 的 `Era.Text.OldClosingBracketOpt`。仅在检测到 ERA 实际挂载后启用 ERA 兼容，普通原版/HD Mod 环境不进入该模式；同时处理 ERA 环境下的 Hook 时序与 wogcn 共存。
 
 # 配置
 
