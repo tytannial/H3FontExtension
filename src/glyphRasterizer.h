@@ -2,6 +2,7 @@
 
 #include <cstdint>
 #include <memory>
+#include <string>
 
 namespace H3FontExtension
 {
@@ -11,14 +12,14 @@ namespace H3FontExtension
     struct glyphRasterizerConfig
     {
         const char* font_name = nullptr; ///< 系统字体名（如 "SimSun"）
-        int  height_px = 0;              ///< 字形像素高度（正数）
+        int  height_px = 0;              ///< 字号 em 高度（像素，正数）
         bool bold = false;               ///< 是否加粗
         bool anti_alias = true;          ///< 是否启用抗锯齿（子像素/ClearType）
         int  margin_left = 0;            ///< 左边距（渲染起点 X，像素）
         int  margin_right = 0;           ///< 右边距（像素）
-        int  margin_bottom = 0;          ///< 底部扩展（像素，容纳字形下降部分）
+        int  margin_bottom = 0;          ///< 底部额外扩展（像素）
         int  buffer_width = 0;           ///< 字形缓冲宽度（含左右边距）
-        int  buffer_height = 0;          ///< 字形缓冲高度（含底部扩展）
+        int  buffer_height = 0;          ///< 字形缓冲高度（含自动行高与底部扩展）
     };
 
     /**
@@ -50,7 +51,29 @@ namespace H3FontExtension
 
         /** @brief 测量字符步进宽度（像素，含左右边距） */
         virtual int GetAdvanceWidth(wchar_t ch) = 0;
+
+        /**
+         * @brief 当前字号下完整行高（GDI 兼容 ascent + descent，像素）
+         *
+         * 部分字体的行高大于 em 高度（如 Microsoft YaHei 的 16px em 对应
+         * 21px 行高）。调用方按此值加高字形缓冲，避免字形底部被裁剪。
+         * 后端无法提供时返回 0（调用方保持原缓冲高度）。
+         */
+        virtual int GetRequiredHeight() const = 0;
     };
+
+    /**
+     * @brief 把 UTF-8 字符串转换为 UTF-16（宽字符）
+     *
+     * H3CN.toml 按 UTF-8 解析，ExtFont 既可写英文名（"Microsoft YaHei"），
+     * 也可写本地化中文名（"微软雅黑"）。后端统一用宽字符 API 解析字体名，
+     * 避免依赖系统 ANSI 代码页。
+     *
+     * @param utf8 UTF-8 输入（可为 nullptr）
+     * @param out  输出 UTF-16 字符串；失败时清空
+     * @return 转换成功且结果非空返回 true
+     */
+    bool utf8ToWideString(const char* utf8, std::wstring& out);
 
     /**
      * @brief 创建平台最优的字形光栅化后端

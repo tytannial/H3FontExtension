@@ -1,7 +1,7 @@
 //===----------------------------------------------------------------------===//
 // GDI 字形光栅化后端（Windows XP 兼容路径）
 //
-// CreateFontA 创建字形字体，TextOutW 绘制到 32-bit DIB，
+// CreateFontW 创建字形字体（字体名由 UTF-8 转 UTF-16），TextOutW 绘制到 32-bit DIB，
 // 提取 max(R,G,B) 作为覆盖度（ClearType 子像素取最大值保留边缘覆盖）。
 //===----------------------------------------------------------------------===//
 
@@ -9,6 +9,7 @@
 
 #include <Windows.h>
 #include <cstring>
+#include <string>
 
 namespace H3FontExtension
 {
@@ -21,10 +22,11 @@ namespace H3FontExtension
         bool Initialize(const glyphRasterizerConfig& config) override;
         bool RenderGlyph(wchar_t ch, uint8_t* outAlpha) override;
         int GetAdvanceWidth(wchar_t ch) override;
+        int GetRequiredHeight() const override { return required_height; }
 
     private:
         /** @brief 创建 GDI 字体；指定字体名失败时回退宋体 */
-        static HFONT CreateGdiFont(const char* fontName, int heightPx, int weight, uint32_t quality);
+        static HFONT CreateGdiFont(const std::wstring& fontName, int heightPx, int weight, uint32_t quality);
 
         /** @brief 释放全部 GDI 资源（先恢复原对象再删除，避免句柄泄漏） */
         void Release();
@@ -39,23 +41,24 @@ namespace H3FontExtension
         int effective_height = 0;      ///< 字形缓冲高度（含底部扩展）
         int margin_left = 0;           ///< 左边距
         int margin_right = 0;          ///< 右边距
+        int required_height = 0;       ///< GDI 完整行高（tmHeight，像素）
     };
 
-    HFONT gdiGlyphRasterizer::CreateGdiFont(const char* fontName, int heightPx, int weight, uint32_t quality)
+    HFONT gdiGlyphRasterizer::CreateGdiFont(const std::wstring& fontName, int heightPx, int weight, uint32_t quality)
     {
-        // lfHeight 负值 = 字符高度（像素），不包含行间距
-        HFONT font = ::CreateFontA(-heightPx, 0, 0, 0, weight,
+        // lfHeight 负值 = em 高度（像素），不包含行间距
+        HFONT font = ::CreateFontW(-heightPx, 0, 0, 0, weight,
             FALSE, FALSE, FALSE, DEFAULT_CHARSET,
             OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS, quality,
-            DEFAULT_PITCH | FF_DONTCARE, fontName);
+            DEFAULT_PITCH | FF_DONTCARE, fontName.c_str());
 
         if (!font)
         {
             // 回退：使用宋体
-            font = ::CreateFontA(-heightPx, 0, 0, 0, weight,
+            font = ::CreateFontW(-heightPx, 0, 0, 0, weight,
                 FALSE, FALSE, FALSE, DEFAULT_CHARSET,
                 OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS, quality,
-                DEFAULT_PITCH | FF_DONTCARE, "SimSun");
+                DEFAULT_PITCH | FF_DONTCARE, L"SimSun");
         }
         return font;
     }
@@ -97,13 +100,24 @@ namespace H3FontExtension
         const int weight = config.bold ? FW_BOLD : FW_NORMAL;
         const uint32_t quality = config.anti_alias ? CLEARTYPE_QUALITY : NONANTIALIASED_QUALITY;
 
-        glyph_font = CreateGdiFont(config.font_name, config.height_px, weight, quality);
+        // ExtFont 是 UTF-8（可写中文名）；CreateFontW 需要 UTF-16 字体名。
+        // 转换失败时沿用回退字体（SimSun），避免把 UTF-8 字节按 ANSI 误读成乱码。
+        std::wstring wideName;
+        if (!utf8ToWideString(config.font_name, wideName))
+            wideName = L"SimSun";
+        glyph_font = CreateGdiFont(wideName, config.height_px, weight, quality);
         if (!glyph_font)
         {
             Release();
             return false;
         }
         old_font = ::SelectObject(hdc_glyph, glyph_font);
+
+        // GDI 兼容行高：tmHeight = tmAscent + tmDescent，可能大于 em（Height）。
+        // 例如微软雅黑 16px em 的 tmHeight 为 21px，调用方据此自动加高缓冲。
+        TEXTMETRICW tm = {};
+        required_height = (::GetTextMetricsW(hdc_glyph, &tm) && tm.tmHeight > 0)
+            ? static_cast<int>(tm.tmHeight) : 0;
         return true;
     }
 

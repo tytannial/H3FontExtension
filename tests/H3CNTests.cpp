@@ -1204,6 +1204,11 @@ namespace
             "Width = 16\n"
             "PreloadCommon = true\n"
             "[[Fonts]]\n"
+            "Name = \"tiny.fnt\"\n"
+            "ExtFont = \"微软雅黑\"\n"
+            "Height = 12\n"
+            "Width = 12\n"
+            "[[Fonts]]\n"
             "Name = \"bad.fnt\"\n"
             "Height = 0\n";
 
@@ -1221,14 +1226,16 @@ namespace
         CHECK(cfg.codePage == 950);
         CHECK(cfg.boxWidthMin == 300);
         CHECK(cfg.boxWidthMax == 800);
-        CHECK(cfg.fonts.size() == 1); // Height=0 的条目被跳过
+        CHECK(cfg.fonts.size() == 2); // Height=0 的条目被跳过
         CHECK(cfg.namedColors.size() == 2);
 
-        if (cfg.fonts.size() == 1)
+        if (cfg.fonts.size() == 2)
         {
             CHECK(cfg.fonts[0].name == "medfont.fnt"); // 字体名小写化
             CHECK(cfg.fonts[0].preloadCommon);
             CHECK(cfg.fonts[0].originalAscii);         // 未配置项的默认值
+            CHECK(cfg.fonts[1].name == "tiny.fnt");
+            CHECK(cfg.fonts[1].face == "微软雅黑");   // 中文字体名按 UTF-8 原样保留
         }
 
         bool foundRed = false;
@@ -1253,6 +1260,21 @@ namespace
         CHECK(cfg.textColor);
         CHECK(!cfg.debugLog);
         CHECK(cfg.boxWidthMax == -1);
+    }
+
+    /** @brief UTF-8 字体名 → UTF-16 转换（ExtFont 中英文名统一入口） */
+    void testUtf8FontNames()
+    {
+        std::wstring wide;
+        CHECK(utf8ToWideString("Microsoft YaHei", wide) && wide == L"Microsoft YaHei");
+        CHECK(utf8ToWideString("微软雅黑", wide) && wide == L"\u5FAE\u8F6F\u96C5\u9ED1");
+        CHECK(utf8ToWideString("宋体", wide) && wide == L"\u5B8B\u4F53");
+
+        // 空串 / nullptr / 非法 UTF-8 均失败并清空输出
+        CHECK(!utf8ToWideString("", wide) && wide.empty());
+        CHECK(!utf8ToWideString(nullptr, wide) && wide.empty());
+        CHECK(!utf8ToWideString("\xFF\xFE", wide) && wide.empty());
+        CHECK(!utf8ToWideString("\xE5\xBE", wide) && wide.empty()); // 截断的多字节序列
     }
 
     /** @brief 枚举系统字体家族（为依赖字体存在性的条件测试提供依据） */
@@ -1298,6 +1320,7 @@ namespace
         auto gdi = createGdiGlyphRasterizer();
         CHECK(gdi != nullptr);
         CHECK(gdi && gdi->Initialize(config));
+        CHECK(gdi && gdi->GetRequiredHeight() == 16); // 宋体 16px：行高恰好等于 em
 
         // 平台工厂必须给出后端对象（DirectWrite 可用时优先，否则 GDI）
         auto preferred = createGlyphRasterizer();
@@ -1309,6 +1332,7 @@ namespace
             std::printf("SKIP: DirectWrite 不可用，当前系统走 GDI 回退路径\n");
             return;
         }
+        CHECK(dwrite->GetRequiredHeight() == 16);
 
         std::vector<uint8_t> dw(16 * 16, 0);
         CHECK(dwrite->RenderGlyph(L'\u4E2D', dw.data()));
@@ -1353,7 +1377,101 @@ namespace
                 CHECK(dwriteYh->GetAdvanceWidth(L'A') == gdiYh->GetAdvanceWidth(L'A'));
                 CHECK(dwriteYh->GetAdvanceWidth(L'g') == gdiYh->GetAdvanceWidth(L'g'));
                 CHECK(dwriteYh->GetAdvanceWidth(L'\u4E2D') == gdiYh->GetAdvanceWidth(L'\u4E2D'));
+
+                // GDI 兼容行高（tmHeight）：微软雅黑 16px em 为 21px，大于 em
+                CHECK(dwriteYh->GetRequiredHeight() == 21);
+                CHECK(gdiYh->GetRequiredHeight() == 21);
+
+                // 中文字体名（UTF-8）：DirectWrite 应能解析“微软雅黑”
+                glyphRasterizerConfig yaheiCn = yahei;
+                yaheiCn.font_name = "微软雅黑";
+                auto dwriteCn = createDWriteGlyphRasterizer();
+                CHECK(dwriteCn && dwriteCn->Initialize(yaheiCn));
+                if (dwriteCn)
+                {
+                    CHECK(dwriteCn->GetAdvanceWidth(L'\u4E2D') == dwriteYh->GetAdvanceWidth(L'\u4E2D'));
+                    std::vector<uint8_t> cn(16 * 16, 0);
+                    CHECK(dwriteCn->RenderGlyph(L'\u4E2D', cn.data()));
+                    bool nonEmptyCn = false;
+                    for (uint8_t alpha : cn)
+                        nonEmptyCn = nonEmptyCn || alpha != 0;
+                    CHECK(nonEmptyCn);
+                }
+
+                // GDI 只能识别当前系统语言下的字体面名称：中文名可用时再断言
+                if (fontFamilyInstalled(L"微软雅黑"))
+                {
+                    glyphRasterizerConfig yaheiCnGdi = yahei;
+                    yaheiCnGdi.font_name = "微软雅黑";
+                    auto gdiCn = createGdiGlyphRasterizer();
+                    CHECK(gdiCn && gdiCn->Initialize(yaheiCnGdi));
+                    if (gdiCn)
+                    {
+                        CHECK(gdiCn->GetAdvanceWidth(L'\u4E2D') == gdiYh->GetAdvanceWidth(L'\u4E2D'));
+                        CHECK(gdiCn->GetRequiredHeight() == 21);
+                    }
+                }
             }
+        }
+    }
+
+    /**
+     * @brief extFont 自动行高：ascent+descent > em 的字体（微软雅黑）不再被裁剪
+     *
+     * 按 Height=16 加载微软雅黑时，有效字形高度应自动扩展到 GDI 行高 21px；
+     * 得到的字形须与显式加大 MarginBottom 后的前 21 行逐像素一致（未被裁剪）。
+     */
+    void testExtFontAutoHeight()
+    {
+        if (!fontFamilyInstalled(L"Microsoft YaHei"))
+        {
+            std::printf("SKIP: 未安装 Microsoft YaHei，跳过自动行高测试\n");
+            return;
+        }
+
+        extFont compact("Microsoft YaHei", 16, 16, false, true, 0, 0, 0, 0, false, false, false);
+        CHECK(compact.IsLoaded());
+        if (!compact.IsLoaded())
+            return;
+        CHECK(compact.EffectiveHeight() == 21);
+        CHECK(compact.margin_bottom == 0); // 配置值不变，仅有效高度自动扩展
+
+        // MarginBottom 仍是在自动行高基础上额外加高
+        extFont extra("Microsoft YaHei", 16, 16, false, true, 0, 0, 8, 0, false, false, false);
+        CHECK(extra.IsLoaded());
+        if (extra.IsLoaded())
+        {
+            CHECK(extra.EffectiveHeight() == 24);
+            for (wchar_t ch : { L'g', L'\u4E2D', L'\u6C38', L'\u56FD', L'\uFF0C' })
+            {
+                const uint8_t* a = compact.GetGlyphAlpha(ch);
+                const uint8_t* b = extra.GetGlyphAlpha(ch);
+                CHECK(a != nullptr && b != nullptr);
+                if (!a || !b)
+                    continue;
+
+                bool same = true;
+                for (int y = 0; y < compact.EffectiveHeight() && same; ++y)
+                {
+                    same = std::memcmp(a + static_cast<std::size_t>(y) * compact.glyph_width,
+                        b + static_cast<std::size_t>(y) * extra.glyph_width,
+                        static_cast<std::size_t>(compact.glyph_width)) == 0;
+                }
+                CHECK(same); // 自动加高后的字形完整（与更高缓冲的前段逐像素一致）
+            }
+        }
+
+        // 行高恰好等于 em 的字体不受影响
+        extFont sun("SimSun", 16, 16, false, true, 0, 0, 0, 0, false, false, false);
+        CHECK(sun.IsLoaded());
+        CHECK(sun.EffectiveHeight() == 16);
+
+        // 中文字体名（UTF-8）应能加载出同一款字体
+        if (fontFamilyInstalled(L"微软雅黑"))
+        {
+            extFont cn("微软雅黑", 16, 16, false, true, 0, 0, 0, 0, false, false, false);
+            CHECK(cn.IsLoaded());
+            CHECK(cn.EffectiveHeight() == compact.EffectiveHeight());
         }
     }
 
@@ -1399,7 +1517,9 @@ int main()
     testRobustnessRandomInput();
     testConfigParsing();
     testConfigMissingFile();
+    testUtf8FontNames();
     testGlyphRasterizer();
+    testExtFontAutoHeight();
 
     std::printf("H3CNTests: %d checks, %d failures\n", gChecks, gFailures);
     return (gFailures == 0) ? 0 : 1;

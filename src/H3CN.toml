@@ -24,14 +24,16 @@ BoxWidthMax    = -1     # 用于限制最大弹出提示框宽度(大于256生�
 
 # 字体映射定义
 # Name: H3字体名称（切勿修改）
-# ExtFont: 系统字体名（如 "SimSun", "Microsoft YaHei", "LiSu"）
-# Height: 字形渲染缓冲区高度（像素）
+# ExtFont: 系统字体名（UTF-8），可用英文名或本地化中文名
+#          如 "SimSun"/"宋体"、"Microsoft YaHei"/"微软雅黑"、"LiSu"/"隶书"
+# Height: 字号（em 像素高度）；字形缓冲区会自动加高到字体的完整行高
+#         （ascent+descent），如微软雅黑 Height=16 时实际行高为 21，字形不会被裁剪
 # Width: 字形渲染缓冲区宽度（像素）
 # Bold: 是否加粗（true = FW_BOLD, false = FW_NORMAL）
 # AntiAlias: 是否启用抗锯齿（true = ClearType, false = 默认光栅化）
 # MarginLeft: 左边距（像素）
 # MarginRight: 右边距（像素）
-# MarginBottom: 底部扩展（像素），扩大学形缓冲区以容纳字体下降部分（如微软雅黑需要适当增大）
+# MarginBottom: 底部额外扩展（像素），在自动行高之外再增加字形缓冲区高度；通常无需设置
 # LineSpacing: 行间距（像素），增加行与行之间的额外空白
 # DrawShadow: 是否绘制阴影
 # OriginalAscii: 是否使用原版 ASCII 位图字体

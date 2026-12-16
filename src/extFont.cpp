@@ -200,7 +200,7 @@ namespace H3FontExtension
         this->glyph_width = iMarginLeft + iWidth + iMarginRight;
 
         const int bufferWidth = glyph_width;
-        const int bufferHeight = iHeight + iMarginBottom;
+        effective_height = iHeight + iMarginBottom;
 
         glyphRasterizerConfig config;
         config.font_name = fontName;
@@ -211,23 +211,48 @@ namespace H3FontExtension
         config.margin_right = iMarginRight;
         config.margin_bottom = iMarginBottom;
         config.buffer_width = bufferWidth;
-        config.buffer_height = bufferHeight;
+        config.buffer_height = effective_height;
 
-        // 字形取模后端：DirectWrite 优先，初始化失败回退 GDI
-        rasterizer = createGlyphRasterizer();
-        if (!rasterizer || !rasterizer->Initialize(config))
+        auto initRasterizer = [&]() -> bool
         {
-            logInfo("DirectWrite 字形后端不可用，回退 GDI（字体 %s）", fontName);
-            rasterizer = createGdiGlyphRasterizer();
+            // 字形取模后端：DirectWrite 优先，初始化失败回退 GDI
+            rasterizer = createGlyphRasterizer();
             if (!rasterizer || !rasterizer->Initialize(config))
             {
-                logError("字形后端初始化失败（字体 %s，%d×%d）", fontName, iWidth, iHeight);
+                logInfo("DirectWrite 字形后端不可用，回退 GDI（字体 %s）", fontName);
+                rasterizer = createGdiGlyphRasterizer();
+                if (!rasterizer || !rasterizer->Initialize(config))
+                    return false;
+            }
+            return true;
+        };
+
+        if (!initRasterizer())
+        {
+            logError("字形后端初始化失败（字体 %s，%d×%d）", fontName, iWidth, iHeight);
+            rasterizer.reset();
+            return false;
+        }
+
+        // 自动加高字形缓冲：部分字体（如 Microsoft YaHei）在 em = Height 时的
+        // GDI 兼容行高（ascent + descent）大于 Height。只按 Height 裁剪会切掉字形
+        // 底部（表现为文字整体下移、下半截不可见）。这里取
+        // max(Height + MarginBottom, 字体完整行高) 作为实际字形缓冲高度。
+        const int requiredHeight = rasterizer->GetRequiredHeight();
+        if (requiredHeight > effective_height)
+        {
+            effective_height = requiredHeight;
+            config.buffer_height = effective_height;
+            if (!initRasterizer())
+            {
+                logError("字形后端初始化失败（字体 %s，%d×%d，行高 %d）",
+                    fontName, iWidth, iHeight, effective_height);
                 rasterizer.reset();
                 return false;
             }
         }
 
-        pool.Init(static_cast<std::size_t>(bufferWidth) * bufferHeight);
+        pool.Init(static_cast<std::size_t>(bufferWidth) * effective_height);
         glyph_cache = std::make_unique<uint8_t*[]>(0x10000);  // 值初始化 = nullptr
         shadow_cache = std::make_unique<uint8_t*[]>(0x10000); // 值初始化 = nullptr
         width_cache = std::make_unique<int16_t[]>(0x10000);   // 值初始化 = 0

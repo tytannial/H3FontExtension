@@ -17,8 +17,8 @@ namespace H3FontExtension
     struct fontOptions
     {
         std::string name;            ///< 游戏字体名（已小写，如 "medfont.fnt"）
-        std::string face;            ///< 系统字体名（如 "SimSun"）
-        int height = 0;              ///< 字形渲染高度（像素）
+        std::string face;            ///< 系统字体名（UTF-8，如 "SimSun"/"微软雅黑"）
+        int height = 0;              ///< 字号（em 像素高度）
         int width = 0;               ///< 字形渲染宽度（像素）
         bool bold = false;           ///< 是否加粗
         bool antiAlias = true;       ///< 是否启用抗锯齿

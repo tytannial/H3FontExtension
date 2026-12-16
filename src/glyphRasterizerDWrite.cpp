@@ -5,13 +5,16 @@
 // 通过 IDWriteGlyphRunAnalysis 获取 GDI 兼容的 alpha 纹理：
 //   - 抗锯齿：GDI_NATURAL + CLEARTYPE_3x1（子像素三通道取最大值）
 //   - 非抗锯齿：ALIASED + ALIASED_1x1
+// 字体名来自 UTF-8 配置（可写中文名），统一转换为 UTF-16 后解析。
 //===----------------------------------------------------------------------===//
 
 #include "glyphRasterizer.h"
 
 #include <Windows.h>
 #include <dwrite.h>
+#include <cmath>
 #include <cstring>
+#include <cwchar>
 #include <vector>
 
 namespace H3FontExtension
@@ -31,6 +34,55 @@ namespace H3FontExtension
                 ::GetProcAddress(dwrite, "DWriteCreateFactory"));
         }();
         return fn;
+    }
+
+    /**
+     * @brief 按名称查找系统字体家族索引
+     *
+     * 先走 FindFamilyName；它未命中时再遍历所有字体家族的全部本地化名称。
+     * 这样本地化中文名（如“微软雅黑”“宋体”）在任意系统语言下都能解析，
+     * 不依赖 FindFamilyName 对当前用户语言的匹配范围。
+     */
+    static bool findFontFamilyIndex(IDWriteFontCollection* collection, const wchar_t* name, UINT32& index)
+    {
+        BOOL exists = FALSE;
+        HRESULT hr = collection->FindFamilyName(name, &index, &exists);
+        if (SUCCEEDED(hr) && exists)
+            return true;
+
+        const UINT32 familyCount = collection->GetFontFamilyCount();
+        for (UINT32 familyIndex = 0; familyIndex < familyCount; ++familyIndex)
+        {
+            IDWriteFontFamily* candidate = nullptr;
+            if (FAILED(collection->GetFontFamily(familyIndex, &candidate)) || !candidate)
+                continue;
+
+            bool matched = false;
+            IDWriteLocalizedStrings* names = nullptr;
+            if (SUCCEEDED(candidate->GetFamilyNames(&names)) && names)
+            {
+                const UINT32 nameCount = names->GetCount();
+                for (UINT32 i = 0; i < nameCount && !matched; ++i)
+                {
+                    UINT32 length = 0;
+                    if (FAILED(names->GetStringLength(i, &length)) || length == 0)
+                        continue;
+                    std::vector<wchar_t> localized(static_cast<std::size_t>(length) + 1, L'\0');
+                    if (FAILED(names->GetString(i, localized.data(), length + 1)))
+                        continue;
+                    matched = ::_wcsicmp(localized.data(), name) == 0;
+                }
+                names->Release();
+            }
+            candidate->Release();
+
+            if (matched)
+            {
+                index = familyIndex;
+                return true;
+            }
+        }
+        return false;
     }
 
     /** @brief DirectWrite 字形光栅化后端 */
@@ -54,6 +106,7 @@ namespace H3FontExtension
         bool Initialize(const glyphRasterizerConfig& config) override;
         bool RenderGlyph(wchar_t ch, uint8_t* outAlpha) override;
         int GetAdvanceWidth(wchar_t ch) override;
+        int GetRequiredHeight() const override { return required_height; }
 
     private:
         /** @brief 从系统字体集合解析字体面（失败回退宋体） */
@@ -79,6 +132,7 @@ namespace H3FontExtension
         int margin_right = 0;        ///< 右边距
         int buffer_width = 0;        ///< 字形缓冲宽度
         int buffer_height = 0;       ///< 字形缓冲高度
+        int required_height = 0;     ///< GDI 兼容行高（ascent + descent，像素）
         bool anti_alias = true;      ///< 是否启用抗锯齿
     };
 
@@ -121,6 +175,14 @@ namespace H3FontExtension
             return false;
         ascent = static_cast<float>(gdi.ascent) * toPixels;
 
+        // 完整行高：GDI 会把 ascent/descent 各自取整到像素（tmAscent + tmDescent
+        // = tmHeight）。微软雅黑 16px em 的 GDI 行高是 21px（17 + 4），远大于 em；
+        // 仅按 Height 裁剪会把字形下部切掉。返回完整行高供调用方自动加高缓冲。
+        const int ascentPx = static_cast<int>(std::floor(ascent + 0.5f));
+        const int descentPx = static_cast<int>(std::floor(
+            static_cast<float>(gdi.descent) * toPixels + 0.5f));
+        required_height = ascentPx + descentPx;
+
         margin_left = config.margin_left;
         margin_right = config.margin_right;
         buffer_width = config.buffer_width;
@@ -131,22 +193,22 @@ namespace H3FontExtension
 
     bool dWriteGlyphRasterizer::ResolveFontFace(const char* fontName, bool bold)
     {
-        wchar_t wideName[128] = {};
-        if (::MultiByteToWideChar(CP_ACP, 0, fontName, -1, wideName, 128) <= 0)
-            return false;
+        // H3CN.toml 是 UTF-8：ExtFont 可能是英文名，也可能是本地化中文名。
+        // 不能按 CP_ACP 解码（中文系统上是 GBK），否则中文字体名会变成乱码。
+        std::wstring wideName;
+        if (!utf8ToWideString(fontName, wideName))
+            wideName = L"SimSun";
 
-        BOOL exists = FALSE;
         UINT32 index = 0;
-        HRESULT hr = collection->FindFamilyName(wideName, &index, &exists);
-        if (FAILED(hr) || !exists)
+        if (!findFontFamilyIndex(collection, wideName.c_str(), index))
         {
             // 回退宋体
-            hr = collection->FindFamilyName(L"SimSun", &index, &exists);
-            if (FAILED(hr) || !exists)
+            index = 0;
+            if (!findFontFamilyIndex(collection, L"SimSun", index))
                 return false;
         }
 
-        hr = collection->GetFontFamily(index, &family);
+        HRESULT hr = collection->GetFontFamily(index, &family);
         if (FAILED(hr) || !family)
             return false;
 

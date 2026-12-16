@@ -42,21 +42,31 @@ namespace H3FontExtension
     {
     public:
         // ---- 字体度量（配置，绘制逻辑直接读取） ----
-        int8_t height = 0;           ///< 字形渲染高度（像素）
+        int8_t height = 0;           ///< 字形渲染高度（em 像素）
         int    width = 0;            ///< 字形渲染宽度（像素，不含边距）
         bool   bold = false;         ///< 是否加粗（true = FW_BOLD）
         bool   anti_alias = true;    ///< 是否启用抗锯齿（子像素/ClearType）
         int    margin_left = 0;      ///< 左侧边距（像素）
         int    margin_right = 0;     ///< 右侧边距（像素）
-        int    margin_bottom = 0;    ///< 底部边距（像素），扩大学形缓冲区高度以容纳字体下降部分
+        int    margin_bottom = 0;    ///< 底部额外扩展（像素），在自动行高之外再增加缓冲高度
         int    line_spacing = 0;     ///< 行间距（像素），增加行与行之间的额外空白
         int    glyph_width = 0;      ///< DIB 缓冲区宽度 = margin_left + width + margin_right
+        int    effective_height = 0; ///< 实际字形缓冲高度（含自动行高扩展与底部边距）
         bool   draw_shadow = true;   ///< 是否绘制阴影
         bool   original_ascii = true;///< ASCII 字符（0x20-0x7E）是否使用原版 .fnt 位图字体
         bool   preload_common = false;///< 是否预渲染当前代码页常用字符（消除首次显示停顿）
 
-        /** @brief 返回有效字形高度（含底部边距） */
-        int EffectiveHeight() const { return height + margin_bottom; }
+        /**
+         * @brief 返回有效字形高度
+         *
+         * = max(Height + MarginBottom, 字体完整行高)。字体完整行高由后端给出
+         * （GDI 兼容 ascent + descent）；微软雅黑等行高大于 em 的字体会自动
+         * 加高缓冲，避免字形底部被裁剪。
+         */
+        int EffectiveHeight() const
+        {
+            return effective_height > 0 ? effective_height : (height + margin_bottom);
+        }
 
         /** @brief 扩展字库是否已成功加载（字形后端可用） */
         bool IsLoaded() const { return rasterizer != nullptr; }
@@ -68,14 +78,14 @@ namespace H3FontExtension
 
         /**
          * @brief 构造并加载系统字体
-         * @param lpFileName    系统字体名（如 "SimSun", "Microsoft YaHei"）
-         * @param iHeight       字形渲染高度
+         * @param lpFileName    系统字体名（UTF-8；如 "SimSun"、"Microsoft YaHei"、"微软雅黑"）
+         * @param iHeight       字形渲染高度（em 像素高度）
          * @param iWidth        字形渲染宽度
          * @param bBold         是否加粗
          * @param bAntiAlias    是否启用抗锯齿
          * @param iMarginLeft   左边距
          * @param iMarginRight  右边距
-         * @param iMarginBottom 底部边距（扩大学形缓冲区，用于容纳字体下降部分）
+         * @param iMarginBottom 底部额外扩展（在自动行高之外再增加缓冲高度）
          * @param iLineSpacing  行间距（增加行与行之间的额外空白）
          * @param bDrawShadow   是否绘制阴影
          * @param bOriginalAscii ASCII 字符是否使用原版 .fnt 位图字体
@@ -95,6 +105,9 @@ namespace H3FontExtension
 
         /**
          * @brief 加载系统字体并初始化字形取模后端
+         *
+         * 字体名按 UTF-8 解析（可写中文名）；实际字形缓冲高度取
+         * max(Height + MarginBottom, 字体完整行高)，避免行高大于 em 的字体被裁剪。
          * @return 加载成功返回 true；DirectWrite 初始化失败时自动回退 GDI
          */
         bool Load(const char* fontName, int iHeight, int iWidth, bool bBold, bool bAntiAlias,
