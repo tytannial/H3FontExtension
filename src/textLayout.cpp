@@ -94,11 +94,12 @@ namespace H3FontExtension
     // ============================================================
 
     /**
-     * @brief 统一字符测宽入口（按字体配置分派原版位图 / GDI 两条路径）
+     * @brief 统一字符测宽入口（按字体配置分派原版位图 / 系统字体两条路径）
      *
      * 原版 ASCII 模式下可打印 ASCII（0x20-0x7E）的宽度取自游戏字体的
      * 间距表（leftMargin + span + rightMargin），与原版位图绘制一致；
-     * 其余字符（GBK 汉字或全 GDI 模式的 ASCII）走 extFont 的 GDI 测量缓存。
+     * 其余字符（GBK 汉字或全系统字体模式的 ASCII）走 extFont 的字形后端测量缓存
+     * （DirectWrite，不可用时 GDI）。
      */
     static inline int charWidthPx(const fontExt* pFont, wchar_t ch)
     {

@@ -8,6 +8,7 @@
 #include "H3FontExtension.h"
 #include "config.h"
 #include "eraText.h"
+#include "glyphRasterizer.h"
 #include "pngImage.h"
 #include "textLayoutCore.h"
 
@@ -1254,6 +1255,108 @@ namespace
         CHECK(cfg.boxWidthMax == -1);
     }
 
+    /** @brief 枚举系统字体家族（为依赖字体存在性的条件测试提供依据） */
+    bool fontFamilyInstalled(const wchar_t* face)
+    {
+        bool found = false;
+        LOGFONTW lf = {};
+        lf.lfCharSet = DEFAULT_CHARSET;
+        wcsncpy_s(lf.lfFaceName, face, _TRUNCATE);
+        HDC dc = ::GetDC(nullptr);
+        if (!dc)
+            return false;
+        const auto callback = [](const LOGFONTW*, const TEXTMETRICW*, DWORD, LPARAM param) -> int
+        {
+            *reinterpret_cast<bool*>(param) = true;
+            return 0;
+        };
+        ::EnumFontFamiliesExW(dc, &lf, callback, reinterpret_cast<LPARAM>(&found), 0);
+        ::ReleaseDC(nullptr, dc);
+        return found;
+    }
+
+    /**
+     * @brief 字形后端：DirectWrite 优先、GDI 兜底，字宽与 GDI 语义对齐
+     *
+     * 旧系统的 GDI 回退路径始终可创建；DirectWrite 在不可用（无 dwrite.dll、
+     * 初始化失败）时仅打印跳过，不判失败。
+     */
+    void testGlyphRasterizer()
+    {
+        glyphRasterizerConfig config;
+        config.font_name = "SimSun";
+        config.height_px = 16;
+        config.bold = false;
+        config.anti_alias = true;
+        config.margin_left = 0;
+        config.margin_right = 0;
+        config.margin_bottom = 0;
+        config.buffer_width = 16;
+        config.buffer_height = 16;
+
+        // GDI 兜底后端在任意 Windows 上都能创建并初始化（字体缺失时由系统字体映射替代）
+        auto gdi = createGdiGlyphRasterizer();
+        CHECK(gdi != nullptr);
+        CHECK(gdi && gdi->Initialize(config));
+
+        // 平台工厂必须给出后端对象（DirectWrite 可用时优先，否则 GDI）
+        auto preferred = createGlyphRasterizer();
+        CHECK(preferred != nullptr);
+
+        auto dwrite = createDWriteGlyphRasterizer();
+        if (!dwrite || !dwrite->Initialize(config))
+        {
+            std::printf("SKIP: DirectWrite 不可用，当前系统走 GDI 回退路径\n");
+            return;
+        }
+
+        std::vector<uint8_t> dw(16 * 16, 0);
+        CHECK(dwrite->RenderGlyph(L'\u4E2D', dw.data()));
+        bool nonEmpty = false;
+        for (uint8_t alpha : dw)
+            nonEmpty = nonEmpty || alpha != 0;
+        CHECK(nonEmpty);
+
+        // DWrite 与 GDI 的步进宽度一致（16px 宋体：汉字全角 16）
+        CHECK(dwrite->GetAdvanceWidth(L'\u4E2D') == 16);
+        CHECK(gdi->GetAdvanceWidth(L'\u4E2D') == dwrite->GetAdvanceWidth(L'\u4E2D'));
+        CHECK(gdi->GetAdvanceWidth(L'A') == dwrite->GetAdvanceWidth(L'A'));
+
+        // 缺失字形：RenderGlyph 返回 false 时也必须清零输出缓冲
+        bool checkedMissing = false;
+        for (wchar_t ch : { L'\uE000', L'\uFDD0', L'\uFFFE' })
+        {
+            std::vector<uint8_t> buffer(16 * 16, 0xCC);
+            if (!dwrite->RenderGlyph(ch, buffer.data()))
+            {
+                bool allZero = true;
+                for (uint8_t alpha : buffer)
+                    allZero = allZero && alpha == 0;
+                CHECK(allZero);
+                checkedMissing = true;
+                break;
+            }
+        }
+        if (!checkedMissing)
+            std::printf("SKIP: 未找到当前字体缺失的字形样本\n");
+
+        // 微软雅黑：ascent+descent 大于 em 的字体，字号须与 GDI 的负 lfHeight
+        // 语义（em 高度）一致，否则字形与步进宽度会明显偏小（回归）
+        if (fontFamilyInstalled(L"Microsoft YaHei"))
+        {
+            glyphRasterizerConfig yahei = config;
+            yahei.font_name = "Microsoft YaHei";
+            auto dwriteYh = createDWriteGlyphRasterizer();
+            auto gdiYh = createGdiGlyphRasterizer();
+            if (dwriteYh && gdiYh && dwriteYh->Initialize(yahei) && gdiYh->Initialize(yahei))
+            {
+                CHECK(dwriteYh->GetAdvanceWidth(L'A') == gdiYh->GetAdvanceWidth(L'A'));
+                CHECK(dwriteYh->GetAdvanceWidth(L'g') == gdiYh->GetAdvanceWidth(L'g'));
+                CHECK(dwriteYh->GetAdvanceWidth(L'\u4E2D') == gdiYh->GetAdvanceWidth(L'\u4E2D'));
+            }
+        }
+    }
+
 } // namespace
 
 int main()
@@ -1296,6 +1399,7 @@ int main()
     testRobustnessRandomInput();
     testConfigParsing();
     testConfigMissingFile();
+    testGlyphRasterizer();
 
     std::printf("H3CNTests: %d checks, %d failures\n", gChecks, gFailures);
     return (gFailures == 0) ? 0 : 1;

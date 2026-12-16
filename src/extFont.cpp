@@ -32,6 +32,9 @@ namespace H3FontExtension
      */
     static uint8_t gEncodableTable[0x10000];
 
+    /** @brief 字形缓存哨兵：该字符无可用字形（与 nullptr「尚未渲染」区分） */
+    static uint8_t* const kGlyphUnavailable = reinterpret_cast<uint8_t*>(static_cast<std::uintptr_t>(1));
+
     void extFont::InitEncodingTables(uint32_t codePage)
     {
         ::memset(gLeadByteTable, 0, sizeof(gLeadByteTable));
@@ -321,16 +324,25 @@ namespace H3FontExtension
         if (!rasterizer || !glyph_cache)
             return nullptr;
 
-        // 扁平表直接命中
+        // 扁平表直接命中；哨兵值表示该字无可用字形（负缓存）
         uint8_t*& slot = glyph_cache[static_cast<uint16_t>(ch)];
+        if (slot == kGlyphUnavailable)
+            return nullptr;
         if (slot)
             return slot;
 
         // 按需渲染（从字形池分配，地址稳定、无单独堆分配）；
         // 需要阴影的字体一次分配两个连续块（alpha + 阴影掩膜预留块）
         uint8_t* glyph = pool.Allocate(draw_shadow ? 2 : 1);
-        if (!glyph || !rasterizer->RenderGlyph(ch, glyph))
+        if (!glyph)
             return nullptr;
+        if (!rasterizer->RenderGlyph(ch, glyph))
+        {
+            // DirectWrite 对字体中不存在的字符返回 false。字形池不支持回收，
+            // 若不记住失败结果，绘制热路径会每帧重复分配而泄漏字形池空间。
+            slot = kGlyphUnavailable;
+            return nullptr;
+        }
 
         slot = glyph;
         return slot;

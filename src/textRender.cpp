@@ -242,10 +242,11 @@ namespace H3FontExtension
     }
 
     /**
-     * @brief 绘制单个字符到 PCX 缓冲区（GDI 渲染 / 原版 ASCII 位图双路径）
+     * @brief 绘制单个字符到 PCX 缓冲区（系统字体渲染 / 原版 ASCII 位图双路径）
      *
-     * GBK 汉字一律通过 GDI 实时渲染 + alpha 混合；ASCII 字符按字体的
-     * OriginalAscii 开关决定：开启时走原版 .fnt 位图，关闭时同样走 GDI。
+     * GBK 汉字一律通过系统字体后端（DirectWrite，不可用时 GDI）实时渲染 + alpha 混合；
+     * ASCII 字符按字体的 OriginalAscii 开关决定：开启时走原版 .fnt 位图，
+     * 关闭时同样走系统字体后端。
      * 两条路径均按目标 PCX 边界裁剪，杜绝越界写入。
      *
      * @tparam Is32      是否 32 位色深
@@ -263,11 +264,11 @@ namespace H3FontExtension
     {
         auto cFont = pFont->ext_data;
 
-        // 原版 ASCII 位图路径（字体缓冲区缺失时回退 GDI）
+        // 原版 ASCII 位图路径（字体缓冲区缺失时回退系统字体后端）
         if (cFont->UsesOriginalAscii(wch) && pFont->Data)
             return drawCharBitmap<Is32>(pFont, pOutputPcx, wch, iX, iY, uFontColor, shadowColor, textAlpha);
 
-        // 非 GBK 字符 → 跳过（避免 GDI 渲染为方块）
+        // 非当前代码页字符 → 跳过（避免系统字体渲染为方块）
         if (!extFont::IsEncodableChar(wch))
             return false;
 
@@ -487,9 +488,9 @@ namespace H3FontExtension
 
             const int lineY = iY + startY + rowIdx * fontHeight;
             const int asciiLineY = lineY + asciiShift; // 原版位图 ASCII 行位置
-            const int gdiLineY = lineY + shift;        // GDI 字形行内居中位置
+            const int gdiLineY = lineY + shift;        // 系统字体字形行内居中位置
 
-            // 原版位图 ASCII 与 GDI 字形的垂直偏移不同，绘制时按字符类型选择
+            // 原版位图 ASCII 与系统字体字形的垂直偏移不同，绘制时按字符类型选择
             auto glyphY = [&](wchar_t wch) -> int
             {
                 return extFont->UsesOriginalAscii(wch) ? asciiLineY : gdiLineY;

@@ -100,15 +100,17 @@ namespace H3FontExtension
         if (!ResolveFontFace(config.font_name, config.bold))
             return false;
 
-        // 校准 em 尺寸：使可见字符高度（ascent + descent，设计单位）等于配置的字形像素高度，
-        // 与 GDI 路径 CreateFont(-height) 的字符高度语义保持一致
+        // 字号校准：GDI 路径 CreateFont(-height) 的负 lfHeight 指定的是字体 em 高度
+        // （字符单元格高度减去内部行距，即 tmHeight - tmInternalLeading），而非
+        // ascent + descent。宋体等传统中文字体的二者恰好相等，但微软雅黑等字体的
+        // ascent + descent 大于 em：若据此缩小字号，渲染结果会明显小于 GDI。
+        // 因此这里直接以像素高度作为 em 尺寸（pixels_per_dip = 1 时 1 DIP = 1 像素）。
         DWRITE_FONT_METRICS design = {};
         font_face->GetMetrics(&design);
         design_units_per_em = static_cast<float>(design.designUnitsPerEm);
-        const UINT32 charHeightUnits = static_cast<UINT32>(design.ascent) + design.descent;
-        font_size = (charHeightUnits > 0 && design_units_per_em > 0.0f)
-            ? static_cast<float>(config.height_px) * design_units_per_em / charHeightUnits
-            : static_cast<float>(config.height_px);
+        if (design_units_per_em <= 0.0f)
+            return false;
+        font_size = static_cast<float>(config.height_px) / pixels_per_dip;
 
         // GDI 兼容度量返回设计单位，换算为像素（缩放因子 = fontSize / designUnitsPerEm）；
         // ascent 为基线相对字符单元格顶部的像素距离
@@ -183,8 +185,7 @@ namespace H3FontExtension
         if (FAILED(hr))
             return false;
 
-        ::memset(outAlpha, 0, static_cast<size_t>(buffer_width) * buffer_height);
-
+        // 输出缓冲在 RenderGlyph 入口已清零，这里只需写入非零覆盖度
         const int textureWidth = bounds.right - bounds.left;
         const int textureHeight = bounds.bottom - bounds.top;
         if (textureWidth <= 0 || textureHeight <= 0)
@@ -232,7 +233,13 @@ namespace H3FontExtension
 
     bool dWriteGlyphRasterizer::RenderGlyph(wchar_t ch, uint8_t* outAlpha)
     {
-        if (!font_face || !factory || !outAlpha)
+        if (!outAlpha || buffer_width <= 0 || buffer_height <= 0)
+            return false;
+
+        // 接口约定：无论成功与否都先清零输出缓冲。
+        // （字体缺字形 / 分析对象创建失败时提前返回，调用方仍可能读取该缓冲）
+        ::memset(outAlpha, 0, static_cast<size_t>(buffer_width) * buffer_height);
+        if (!font_face || !factory)
             return false;
 
         UINT16 glyphIndex = 0;

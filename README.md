@@ -2,7 +2,7 @@
 H3CN是针对与英雄无敌3完全版的汉语字体扩展插件，插件源码基于对于英雄无敌3可执行文件3.2的逆向工程，该项目仅仅基于个人兴趣爱好，您可以在MIT协议约束内自由使用该源码，但商用必须注明出处。插件支持 GBK、Big5、EUC-KR、Shift-JIS 等多种双字节字符集，可通过配置切换以适配不同语言的游戏文本。
 
 # 实现原理
-替换掉了原本程序中绘制字体和计算词、行宽度的函数。按配置的字符集代码页解析双字节文本，使用系统字体（宋体、隶书等）实时渲染字形，支持阴影与抗锯齿。您可以使用多种注入工具注入该插件到游戏，推荐使用[HOMM3 HD](https://sites.google.com/site/heroes3hd/eng/download)。
+替换掉了原本程序中绘制字体和计算词、行宽度的函数。按配置的字符集代码页解析双字节文本，使用系统字体（宋体、隶书等）实时渲染字形，支持阴影与抗锯齿。在支持 DirectWrite 的系统（Windows 7 及以上）上优先使用 DirectWrite 光栅化字形；DirectWrite 不可用（如 Windows XP）时自动回退到 GDI 取字。您可以使用多种注入工具注入该插件到游戏，推荐使用[HOMM3 HD](https://sites.google.com/site/heroes3hd/eng/download)。
 
 # 功能
 - 扩展游戏字体显示 ASCII 以外的双字节字符：预置 GBK 简体中文、Big5 繁体中文、EUC-KR 韩语、Shift-JIS 日语四种字符集，亦可使用操作系统默认 ANSI 字符集，通过配置切换。
@@ -60,7 +60,7 @@ cmake --preset vs2026-x86 -DH3_PATH="D:/Games/HoMM3"
 默认构建产物兼容 Windows XP（SP3 x86）：通过 [VC-LTL](https://github.com/Chuyu-Team/VC-LTL5)（CRT 统一链接系统msvcrt.dll）与 [YY-Thunks](https://github.com/Chuyu-Team/YY-Thunks)（新SDK API的XP实现）实现，依赖由CMake自动下载并固定版本（VC-LTL v5.3.1、YY-Thunks v1.2.1）。
 
 - 首次配置需联网下载依赖（约25MB）；离线或复用本地副本可指定 `-DH3CN_VC_LTL_DIR=<目录>` / `-DH3CN_YY_THUNKS_DIR=<目录>`
-- 构建产物仅依赖 `KERNEL32/USER32/GDI32/msvcrt.dll`（与原始版本一致）
+- 构建产物仅依赖 `KERNEL32/USER32/GDI32/msvcrt.dll`（与原始版本一致）；DirectWrite 通过运行时动态加载 `dwrite.dll` 使用，不增加导入表依赖，缺失时自动回退 GDI
 - 如仅需现代系统构建可关闭：`-DH3CN_TARGET_XP=OFF`
 
 # 待实现内容
