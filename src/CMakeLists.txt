@@ -24,6 +24,8 @@ add_library(H3CN SHARED
     H3FontExtensionInternal.h
     log.cpp
     log.h
+    pngImage.cpp
+    pngImage.h
     textLayout.cpp
     textLayoutCore.h
     textRender.cpp

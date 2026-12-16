@@ -8,6 +8,7 @@
 #include "H3FontExtension.h"
 #include "config.h"
 #include "eraText.h"
+#include "pngImage.h"
 #include "textLayoutCore.h"
 
 #include <Windows.h>
@@ -584,6 +585,48 @@ namespace
             0x00111111, 0x00222222, true, alphaClean);
         CHECK(alphaClean.text == "x");
         CHECK(!alphaClean.stops.empty() && alphaClean.stops[0].alpha == 0x80);
+    }
+
+    void testPngAlphaCrop()
+    {
+        // 6x5 RGBA：透明边，非透明区域 x=1..4 / y=1..4（其中 (4,4) alpha=1）
+        static const uint8_t png[] = {
+            0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A, 0x00, 0x00, 0x00, 0x0D,
+            0x49, 0x48, 0x44, 0x52, 0x00, 0x00, 0x00, 0x06, 0x00, 0x00, 0x00, 0x05,
+            0x08, 0x06, 0x00, 0x00, 0x00, 0x66, 0x58, 0x9D, 0xE6, 0x00, 0x00, 0x00,
+            0x1F, 0x49, 0x44, 0x41, 0x54, 0x78, 0x9C, 0x63, 0x60, 0xC0, 0x01, 0x18,
+            0x41, 0xC4, 0x7F, 0x30, 0x82, 0x0B, 0x80, 0xC5, 0x98, 0x70, 0xE9, 0xC0,
+            0x29, 0x81, 0x09, 0xFE, 0x43, 0x8C, 0x02, 0x00, 0xC3, 0xC1, 0x03, 0x06,
+            0x7F, 0xE5, 0x82, 0xEA, 0x00, 0x00, 0x00, 0x00, 0x49, 0x45, 0x4E, 0x44,
+            0xAE, 0x42, 0x60, 0x82
+        };
+
+        wchar_t tempDir[MAX_PATH] = {};
+        wchar_t path[MAX_PATH] = {};
+        if (::GetTempPathW(MAX_PATH, tempDir) == 0
+            || ::GetTempFileNameW(tempDir, L"png", 0, path) == 0)
+        {
+            return;
+        }
+
+        const HANDLE file = ::CreateFileW(path, GENERIC_WRITE, 0, nullptr, CREATE_ALWAYS,
+            FILE_ATTRIBUTE_NORMAL, nullptr);
+        if (file == INVALID_HANDLE_VALUE)
+            return;
+        DWORD written = 0;
+        const BOOL writeOk = ::WriteFile(file, png, static_cast<DWORD>(sizeof(png)), &written, nullptr);
+        ::CloseHandle(file);
+
+        if (writeOk)
+        {
+            int x = 0, y = 0, w = 0, h = 0;
+            if (computePngAlphaCrop(path, 6, 5, x, y, w, h))
+            {
+                CHECK(x == 1 && y == 1 && w == 4 && h == 4);
+            }
+            // 无法动态加载 WIC 的环境（如 XP）允许回退，不算失败
+        }
+        ::DeleteFileW(path);
     }
 
     void testSplitColorCodeWidth()
@@ -1233,6 +1276,7 @@ int main()
     testWrappedLineMetrics();
     testEraNormalizedLayout();
     testEmlTextTagKeepsColor();
+    testPngAlphaCrop();
     testSplitColorCodeWidth();
     testPreprocessColors();
     testColorDisabled();

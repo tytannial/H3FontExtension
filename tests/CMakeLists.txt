@@ -14,6 +14,7 @@ add_executable(H3CNTests
     "${CMAKE_SOURCE_DIR}/src/glyphRasterizerDWrite.cpp"
     "${CMAKE_SOURCE_DIR}/src/glyphRasterizerGdi.cpp"
     "${CMAKE_SOURCE_DIR}/src/log.cpp"
+    "${CMAKE_SOURCE_DIR}/src/pngImage.cpp"
 )
 
 target_include_directories(H3CNTests PRIVATE "${CMAKE_SOURCE_DIR}/src")

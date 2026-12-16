@@ -4,6 +4,8 @@
 
 #include "defImage.h"
 
+#include "pngImage.h"
+
 #include <algorithm>
 #include <cstddef>
 #include <cstdio>
@@ -65,13 +67,24 @@ namespace H3FontExtension
         return width > 0 && height > 0;
     }
 
+    /** @brief PNG 覆盖帧的完整画布与透明裁剪矩形（与 ERA GetDefFrameCroppingRect 一致） */
+    struct pngFrameRect
+    {
+        int fullWidth = 0;
+        int fullHeight = 0;
+        int cropX = 0;
+        int cropY = 0;
+        int cropWidth = 0;
+        int cropHeight = 0;
+    };
+
     /**
-     * @brief 查询 PNG 覆盖帧尺寸（Data\Defs\<defName>\<group>_<frame>.png）
+     * @brief 查询 PNG 覆盖帧（Data\Defs\<defName>\<group>_<frame>.png）
      *
-     * 与 ERA 的 PNG 帧覆盖机制对应；采用 PNG 完整尺寸（IHDR）近似其
-     * 透明边缘裁剪后的尺寸（不解析像素）。结果（含"不存在"）带缓存。
+     * 尺寸取 PNG 透明裁剪后的矩形（WIC 解码 alpha 后扫描，等价 ERA AutoCrop）；
+     * 无法解码时回退为 IHDR 完整尺寸。结果（含"不存在"）带缓存。
      */
-    static bool getPngFrameMetrics(const CSprite* sprite, int group, int frame, int& width, int& height)
+    static bool getPngFrameRect(const CSprite* sprite, int group, int frame, pngFrameRect& rect)
     {
         if (!sprite || gBaseDir[0] == L'\0' || group < 0 || frame < 0)
             return false;
@@ -79,20 +92,19 @@ namespace H3FontExtension
         char key[96];
         std::snprintf(key, sizeof(key), "%s|%d|%d", sprite->Name.data(), group, frame);
 
-        static std::unordered_map<std::string, std::pair<int, int>> cache;
+        static std::unordered_map<std::string, pngFrameRect> cache;
         const auto it = cache.find(key);
         if (it != cache.end())
         {
-            width = it->second.first;
-            height = it->second.second;
-            return width > 0;
+            rect = it->second;
+            return rect.fullWidth > 0 && rect.fullHeight > 0;
         }
 
         wchar_t defWide[64] = {};
         const int wideLen = ::MultiByteToWideChar(CP_ACP, 0, sprite->Name.data(), -1, defWide, 64);
         if (wideLen <= 1)
         {
-            cache.emplace(key, std::make_pair(0, 0));
+            cache.emplace(key, pngFrameRect{});
             return false;
         }
 
@@ -103,12 +115,32 @@ namespace H3FontExtension
         int w = 0;
         int h = 0;
         if (!readPngSize(path, w, h))
-            w = h = 0;
+        {
+            cache.emplace(key, pngFrameRect{});
+            return false;
+        }
 
-        cache.emplace(key, std::make_pair(w, h));
-        width = w;
-        height = h;
-        return w > 0;
+        pngFrameRect result;
+        result.fullWidth = w;
+        result.fullHeight = h;
+        result.cropWidth = w;
+        result.cropHeight = h;
+
+        int cropX = 0;
+        int cropY = 0;
+        int cropW = w;
+        int cropH = h;
+        if (computePngAlphaCrop(path, w, h, cropX, cropY, cropW, cropH))
+        {
+            result.cropX = cropX;
+            result.cropY = cropY;
+            result.cropWidth = cropW;
+            result.cropHeight = cropH;
+        }
+
+        cache.emplace(key, result);
+        rect = result;
+        return true;
     }
 
     // ============================================================
@@ -133,14 +165,27 @@ namespace H3FontExtension
         return sprite;
     }
 
-    bool getFrameMetrics(const CSprite* sprite, int group, int frame, int& width, int& height)
+    /**
+     * @brief 获取帧的完整画布与裁剪矩形（PNG 覆盖帧优先，否则取 DEF 帧）
+     */
+    static bool getFrameGeometry(const CSprite* sprite, int group, int frame,
+        int& fullWidth, int& fullHeight, int& cropX, int& cropY, int& cropWidth, int& cropHeight)
     {
         if (!sprite || group < 0 || frame < 0)
             return false;
 
         // PNG 覆盖帧优先（与 ERA GetDefFrameCroppingRect 一致）
-        if (getPngFrameMetrics(sprite, group, frame, width, height))
-            return true;
+        pngFrameRect png;
+        if (getPngFrameRect(sprite, group, frame, png))
+        {
+            fullWidth = png.fullWidth;
+            fullHeight = png.fullHeight;
+            cropX = png.cropX;
+            cropY = png.cropY;
+            cropWidth = png.cropWidth;
+            cropHeight = png.cropHeight;
+            return cropWidth > 0 && cropHeight > 0;
+        }
 
         if (group >= sprite->numSequences)
             return false;
@@ -153,9 +198,23 @@ namespace H3FontExtension
         if (!f)
             return false;
 
-        width = f->CroppedWidth;
-        height = f->CroppedHeight;
-        return width > 0 && height > 0;
+        fullWidth = sprite->Width;
+        fullHeight = sprite->Height;
+        cropX = f->CroppedX;
+        cropY = f->CroppedY;
+        cropWidth = f->CroppedWidth;
+        cropHeight = f->CroppedHeight;
+        return cropWidth > 0 && cropHeight > 0;
+    }
+
+    bool getFrameMetrics(const CSprite* sprite, int group, int frame, int& width, int& height)
+    {
+        int fullW = 0, fullH = 0, cropX = 0, cropY = 0, cropW = 0, cropH = 0;
+        if (!getFrameGeometry(sprite, group, frame, fullW, fullH, cropX, cropY, cropW, cropH))
+            return false;
+        width = cropW;
+        height = cropH;
+        return true;
     }
 
     int nbspWidth(const font& f)
@@ -291,9 +350,8 @@ namespace H3FontExtension
             return;
 
         // DDF_CROP：限制在帧裁剪区域内，并叠加帧裁剪偏移（帧内坐标 → 整图坐标）
-        const int frameW = sprite->GetCroppedWidth(group, frame);
-        const int frameH = sprite->GetCroppedHeight(group, frame);
-        if (frameW <= 0 || frameH <= 0)
+        int fullW = 0, fullH = 0, cropX = 0, cropY = 0, frameW = 0, frameH = 0;
+        if (!getFrameGeometry(sprite, group, frame, fullW, fullH, cropX, cropY, frameW, frameH))
             return;
 
         if (srcW <= 0)
@@ -306,11 +364,11 @@ namespace H3FontExtension
         if (srcW <= 0 || srcH <= 0)
             return;
 
-        srcX += sprite->GetCroppedX(group, frame);
-        srcY += sprite->GetCroppedY(group, frame);
+        srcX += cropX;
+        srcY += cropY;
 
         // 源边界为整图，目标边界为 PCX
-        const IntRect srcBox = boundsRect(0, 0, sprite->Width, sprite->Height);
+        const IntRect srcBox = boundsRect(0, 0, fullW, fullH);
         const IntRect dstBox = boundsRect(0, 0, pcx->Width, pcx->Height);
         if (!refineDrawBox(srcX, srcY, dstX, dstY, srcW, srcH, srcBox, dstBox, mirror, false))
             return;
