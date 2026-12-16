@@ -9,6 +9,7 @@
 
 #include "H3FontExtension.h"
 
+#include <algorithm>
 #include <string>
 #include <utility>
 #include <vector>
@@ -114,7 +115,7 @@ namespace H3FontExtension
             // -------- 单字节字符 --------
             if (isSingleByte(code))
             {
-                const wchar_t wch = (wchar_t)code;
+                const wchar_t wch = extFont::SingleByteToWchar(code);
                 const int charW = widthOf(wch);
                 if (!fn(tokenType::SINGLE_BYTE, charW, 1, nullptr, 0))
                     return szText;
@@ -270,6 +271,7 @@ namespace H3FontExtension
         dst.advances.reserve(len);
 
         uint32_t curColor = default_color;
+        uint8_t curAlpha = 255;
 
         // 行对齐跟踪：ERA 语义取行首文本块的对齐（行首 = 第一个可见字符所在块），
         // 行中间的对齐标签不影响本行，仅通过拆行状态继承到后续行
@@ -290,6 +292,7 @@ namespace H3FontExtension
             if (code == '{')
             {
                 uint32_t newColor = highlight_color;
+                uint8_t newAlpha = 255;
                 ++i;
 
                 if (i < len && raw[i] == '~')
@@ -324,8 +327,28 @@ namespace H3FontExtension
                     // 仅在颜色功能开启时解析自定义颜色值，否则等同高亮 {
                     if (colorEnabled)
                     {
+                        // EML {~text align=...} 未带 color 属性时保持当前颜色（ERA 语义），
+                        // 不能回退为默认色；只有 color 属性存在时才改变颜色。
+                        bool keepCurrentColor = false;
+                        if (isEmlTextTag(raw.data() + codeStart, codeLen))
+                        {
+                            const char* colorValue = nullptr;
+                            std::size_t colorValueLen = 0;
+                            keepCurrentColor = !findEmlAttr(raw.data() + codeStart + 4, codeLen - 4,
+                                "color", 5, colorValue, colorValueLen);
+                        }
+
                         // 颜色码解析交由注入实现（生产：命名颜色表 / #RRGGBB；测试：固定表）
-                        newColor = resolveColor(raw.data() + codeStart, codeLen, default_color, is32bit);
+                        if (keepCurrentColor)
+                        {
+                            newColor = curColor;
+                            newAlpha = curAlpha;
+                        }
+                        else
+                        {
+                            newColor = resolveColor(raw.data() + codeStart, codeLen, default_color, is32bit);
+                            newAlpha = colorCodeAlpha(raw.data() + codeStart, codeLen);
+                        }
                     }
 
                     // 跳过 '}'
@@ -333,10 +356,11 @@ namespace H3FontExtension
                         ++i;
                 }
 
-                if (newColor != curColor)
+                if (newColor != curColor || newAlpha != curAlpha)
                 {
                     curColor = newColor;
-                    dst.stops.push_back({ dst.text.size(), curColor });
+                    curAlpha = newAlpha;
+                    dst.stops.push_back({ dst.text.size(), curColor, curAlpha });
                 }
                 continue;
             }
@@ -344,10 +368,11 @@ namespace H3FontExtension
             // ============ '}' —— 恢复默认颜色与对齐 ============
             if (code == '}')
             {
-                if (curColor != default_color)
+                if (curColor != default_color || curAlpha != 255)
                 {
                     curColor = default_color;
-                    dst.stops.push_back({ dst.text.size(), curColor });
+                    curAlpha = 255;
+                    dst.stops.push_back({ dst.text.size(), curColor, curAlpha });
                 }
                 setAlign(-1);
                 ++i;
@@ -362,7 +387,7 @@ namespace H3FontExtension
             {
                 dst.text.push_back(static_cast<char>(code));
                 dst.advances.push_back(static_cast<uint16_t>(
-                    widthOf(static_cast<wchar_t>(code))));
+                    widthOf(extFont::SingleByteToWchar(code))));
                 ++i;
             }
             else
@@ -423,6 +448,7 @@ namespace H3FontExtension
         std::string activeTag;
         bool highlightActive = false;
         int activeAlign = -1;
+        bool lineHasVisible = false;
 
         // 推送当前行
         // inherit = true ：自动折行，颜色/对齐状态继承到下一行
@@ -432,6 +458,7 @@ namespace H3FontExtension
             lines.push_back({ std::move(lineBuf), line_width });
             lineBuf.clear();
             line_width = 0;
+            lineHasVisible = false;
 
             if (inherit)
             {
@@ -533,23 +560,29 @@ namespace H3FontExtension
                 const std::size_t prefixLen = static_cast<std::size_t>(blockTagStart - wordStart);
                 if (prefixLen > 0)
                 {
-                    if (line_width + wordWidth + blankWidth > iBoxWidth)
+                    if (wordWidth > 0)
                     {
-                        if (line_width > 0)
-                            pushLine(true);
-                        blankCount = 0;
-                        blankWidth = 0;
+                        if (line_width + wordWidth + blankWidth > iBoxWidth)
+                        {
+                            if (line_width > 0)
+                                pushLine(true);
+                            blankCount = 0;
+                            blankWidth = 0;
+                        }
+
+                        // 行首空格丢弃；词间空格保留并计入行宽
+                        if (blankCount > 0 && (line_width > 0 || !lineBuf.empty()))
+                        {
+                            lineBuf.append(blankCount, ' ');
+                            line_width += blankWidth;
+                        }
+
+                        lineBuf.append(wordStart, prefixLen);
+                        line_width += wordWidth;
+                        lineHasVisible = true;
                     }
 
-                    // 行首空格丢弃；词间空格保留并计入行宽
-                    if (blankCount > 0 && (line_width > 0 || !lineBuf.empty()))
-                    {
-                        lineBuf.append(blankCount, ' ');
-                        line_width += blankWidth;
-                    }
-
-                    lineBuf.append(wordStart, prefixLen);
-                    line_width += wordWidth;
+                    // 纯标签前缀（wordWidth == 0）只更新状态，不生成空行
                     updateColorState(colorEnabled, wordStart, blockTagStart, activeTag, highlightActive, activeAlign);
                 }
 
@@ -557,6 +590,9 @@ namespace H3FontExtension
                 if (line_width > 0 || !lineBuf.empty())
                     pushLine(false);
 
+                // 块级图片行继承当前对齐状态（ERA 中图片块同样带 HorizAlignment）
+                if (activeAlign >= 0)
+                    appendAlignTag(lineBuf, activeAlign);
                 lineBuf.append(blockTagStart, static_cast<std::size_t>(realEnd - blockTagStart));
                 line_width = blockImageWidth;
                 pushLine(false);
@@ -566,12 +602,21 @@ namespace H3FontExtension
                     pushLine(false);
 
                 szText = realEnd;
+                // 块级图片本身已结束该行；源码中紧跟的一个换行由图片消费，
+                // 否则会额外生成一个空占位行（ERA 在图片后已插入换行）。
+                if (*szText == '\n')
+                    ++szText;
                 continue;
             }
 
             // 没有可见字符（如纯颜色码后跟空格/结尾）：安全推进 szText
             if (wordWidth == 0)
             {
+                // 保留标签字节：标签后若跟空格/换行导致本词宽度为 0，
+                // 直接丢弃会让后续可见文本丢失颜色与对齐状态。
+                if (realEnd > wordStart)
+                    lineBuf.append(wordStart, static_cast<std::size_t>(realEnd - wordStart));
+
                 // 仍需更新颜色状态，保证跨行继承正确
                 updateColorState(colorEnabled, wordStart, realEnd, activeTag, highlightActive, activeAlign);
                 szText = (realEnd > wordStart) ? realEnd : (wordStart + 1);
@@ -623,6 +668,7 @@ namespace H3FontExtension
                                     if (p < realEnd && *p == '}') // 跳过 '}'
                                         ++p;
                                     lineBuf.append(tagStart, p - tagStart);
+                                    lineHasVisible = true;
                                     continue; // 图片不影响颜色状态
                                 }
 
@@ -644,7 +690,7 @@ namespace H3FontExtension
                         int charBytes = 0;
                         if (isSingleByte(code))
                         {
-                            charW = widthOf((wchar_t)code);
+                            charW = widthOf(extFont::SingleByteToWchar(code));
                             charBytes = 1;
                         }
                         else
@@ -667,6 +713,7 @@ namespace H3FontExtension
 
                         lineBuf.append(p, charBytes);
                         line_width += charW;
+                        lineHasVisible = true;
                         p += charBytes;
                     }
                     szText = realEnd;
@@ -691,14 +738,55 @@ namespace H3FontExtension
             // 保留颜色标记原始字节（preprocessLine 将在渲染阶段剥离）
             lineBuf.append(wordStart, static_cast<std::size_t>(realEnd - wordStart));
             line_width += wordWidth;
+            lineHasVisible = true;
             updateColorState(colorEnabled, wordStart, realEnd, activeTag, highlightActive, activeAlign);
             szText = realEnd;
         }
 
         // 输出最后一行
-        if (line_width > 0 || !lineBuf.empty())
+        if (lineHasVisible)
         {
             lines.push_back({ std::move(lineBuf), line_width });
         }
+    }
+
+    /** @brief 按实际布局算法折行后的行数与最大行宽 */
+    struct wrappedLineMetrics
+    {
+        int count = 0;    ///< 折行后的行数（含块级图片的占位行）
+        int maxWidth = 0; ///< 所有行中最大的行宽（像素）
+    };
+
+    /**
+     * @brief 计算按实际布局算法折行后的行数与最大行宽
+     *
+     * 原版 font::LineLength / LongestWrappedLineWidth 与 fillLinesVector 使用
+     * 同一套按词折行规则；测量 Hook 直接复用 splitTextIntoLines 的结果，
+     * 保证对话框高度/宽度与实际绘制行一致（含超宽词、颜色标签与内嵌图片）。
+     *
+     * @param widthOf     单字符测宽实现
+     * @param imageWidth  内嵌图片度量实现
+     * @param colorEnabled 是否启用颜色标签（仅影响标签状态继承，不影响宽度）
+     * @param szText       输入文本（以 '\0' 结尾）
+     * @param iBoxWidth    文本框宽度（像素）
+     * @return 行数与最大行宽；空文本返回 0/0
+     */
+    template<typename WidthOf, typename ImageWidth>
+    wrappedLineMetrics measureWrappedLines(const WidthOf& widthOf, const ImageWidth& imageWidth,
+        bool colorEnabled, const char* szText, const int iBoxWidth)
+    {
+        wrappedLineMetrics metrics;
+        if (!szText || !*szText)
+            return metrics;
+
+        std::vector<textLineStruct> lines;
+        splitTextIntoLines(widthOf, imageWidth, colorEnabled, szText, iBoxWidth, lines);
+        metrics.count = static_cast<int>(lines.size());
+        for (const textLineStruct& line : lines)
+        {
+            if (line.line_width > metrics.maxWidth)
+                metrics.maxWidth = line.line_width;
+        }
+        return metrics;
     }
 } // namespace H3FontExtension

@@ -21,6 +21,9 @@ namespace H3FontExtension
     /** @brief DBCS 双字节 → wchar 转换表（0 = 非法组合） */
     wchar_t gDBCSWideTable[0x10000] = {};
 
+    /** @brief 单字节 → wchar 转换表（按当前代码页；未转换的字节保持原值） */
+    static wchar_t gSingleByteWideTable[256] = {};
+
     /**
      * @brief wchar_t → 当前字符集可表示 全局查表（0 = 不可表示）
      *
@@ -72,6 +75,8 @@ namespace H3FontExtension
 
         // ---------- 单字节区：可打印 ASCII + 非首字节可转换字符 ----------
         // （如 CP932 半角片假名 0xA1-0xDF、CP936 欧元符号 0x80）
+        for (int c = 0; c < 256; ++c)
+            gSingleByteWideTable[c] = static_cast<wchar_t>(c);
         for (int c = 0x20; c <= 0xFF; ++c)
         {
             if (c == 0x7F || gLeadByteTable[c])
@@ -79,7 +84,10 @@ namespace H3FontExtension
             const char b = static_cast<char>(c);
             wchar_t wch = 0;
             if (::MultiByteToWideChar(gCodePage, 0, &b, 1, &wch, 1) == 1 && wch)
+            {
+                gSingleByteWideTable[c] = wch;
                 gEncodableTable[wch] = 1;
+            }
         }
 
         // ---------- 双字节区全扫描：填充转换表与可表示字符集 ----------
@@ -132,6 +140,11 @@ namespace H3FontExtension
     wchar_t extFont::DBCSToWchar(uint8_t lead, uint8_t trail)
     {
         return gDBCSWideTable[(lead << 8) | trail];
+    }
+
+    wchar_t extFont::SingleByteToWchar(uint8_t byte)
+    {
+        return gSingleByteWideTable[byte];
     }
 
     bool extFont::IsEncodableChar(wchar_t wch)

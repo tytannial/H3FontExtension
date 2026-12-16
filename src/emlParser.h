@@ -214,6 +214,60 @@ namespace H3FontExtension
         return parseAlignAttrValue(value, valueLen);
     }
 
+    /**
+     * @brief 提取颜色码透明度（RRGGBBAA 的 AA；其它写法返回 255）
+     *
+     * 支持普通颜色标签与 EML {~text color=...} 的 color 属性；
+     * 命名颜色/6 位十六进制/7 位写法均视为不透明。
+     *
+     * @param code 颜色码内容（不含 "{~" 与 "}"）
+     * @param len  内容长度
+     * @return 0..255 的 alpha
+     */
+    inline uint8_t colorCodeAlpha(const char* code, std::size_t len)
+    {
+        if (!code || len == 0)
+            return 255;
+
+        const char* value = code;
+        std::size_t valueLen = len;
+        if (isEmlTextTag(code, len))
+        {
+            const char* attrValue = nullptr;
+            std::size_t attrLen = 0;
+            if (!findEmlAttr(code + 4, len - 4, "color", 5, attrValue, attrLen))
+                return 255;
+            value = attrValue;
+            valueLen = attrLen;
+        }
+
+        std::size_t tokenLen = 0;
+        while (tokenLen < valueLen && value[tokenLen] != ' ')
+            ++tokenLen;
+        if (tokenLen > 0 && value[0] == '#')
+        {
+            ++value;
+            --tokenLen;
+        }
+        if (tokenLen != 8)
+            return 255;
+
+        uint8_t digits[8];
+        for (int i = 0; i < 8; ++i)
+        {
+            const char c = value[i];
+            if (c >= '0' && c <= '9')
+                digits[i] = static_cast<uint8_t>(c - '0');
+            else if (c >= 'a' && c <= 'f')
+                digits[i] = static_cast<uint8_t>(c - 'a' + 10);
+            else if (c >= 'A' && c <= 'F')
+                digits[i] = static_cast<uint8_t>(c - 'A' + 10);
+            else
+                return 255;
+        }
+        return static_cast<uint8_t>((digits[6] << 4) | digits[7]);
+    }
+
     /** @brief 首个 token 长度（空格为界）：ERA EML 中色名/十六进制颜色后可直接跟属性 */
     inline std::size_t firstTokenLength(const char* code, std::size_t len)
     {
@@ -338,7 +392,8 @@ namespace H3FontExtension
             if (p < end && *p == ':')
             {
                 ++p;
-                parseIntValue(p, end, second);
+                if (!parseIntValue(p, end, second))
+                    second = 0; // ERA ReadEmlIntValue 默认值 0
             }
         }
         if (second >= 0)

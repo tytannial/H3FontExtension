@@ -95,9 +95,36 @@ namespace H3FontExtension
         }
         else
         {
-            // 16 位色深：阴影直接写入（不混合 alpha，保持原风格）
-            *(reinterpret_cast<uint16_t*>(rowBuf) + col) = static_cast<uint16_t>(shadowColor);
+            // 16 位色深：完全不透明时直接写入（保持原风格）；
+            // EML 半透明文本需要按 alpha 混合
+            if (alpha == 255)
+            {
+                *(reinterpret_cast<uint16_t*>(rowBuf) + col) = static_cast<uint16_t>(shadowColor);
+                return;
+            }
+
+            uint16_t* dst = reinterpret_cast<uint16_t*>(rowBuf) + col;
+            const uint32_t bg = *dst;
+            const uint32_t inv = 255u - alpha;
+            const uint32_t br = ((bg >> 11) & 0x1F) << 3;
+            const uint32_t bgg = ((bg >> 5) & 0x3F) << 2;
+            const uint32_t bb = (bg & 0x1F) << 3;
+            const uint32_t sr = ((shadowColor >> 11) & 0x1F) << 3;
+            const uint32_t sg = ((shadowColor >> 5) & 0x3F) << 2;
+            const uint32_t sb = (shadowColor & 0x1F) << 3;
+            const uint32_t r = div255(sr * alpha + br * inv);
+            const uint32_t g = div255(sg * alpha + bgg * inv);
+            const uint32_t b = div255(sb * alpha + bb * inv);
+            *dst = static_cast<uint16_t>((r >> 3) << 11 | (g >> 2) << 5 | (b >> 3));
         }
+    }
+
+    /** @brief 合并字形覆盖度与文本透明度（各自 0..255） */
+    static inline uint8_t scaleAlpha(uint8_t glyphAlpha, uint8_t textAlpha)
+    {
+        if (textAlpha == 255)
+            return glyphAlpha;
+        return static_cast<uint8_t>((static_cast<uint32_t>(glyphAlpha) * textAlpha + 127u) / 255u);
     }
 
     /** @brief 直接写入像素（无混合，用于原版位图字体的硬边缘像素） */
@@ -137,7 +164,7 @@ namespace H3FontExtension
      */
     template<bool Is32>
     static bool drawCharBitmap(fontExt* pFont, Bitmap16Bit* pOutputPcx, wchar_t ch,
-        int iX, int iY, uint32_t uFontColor, uint32_t shadowColor)
+        int iX, int iY, uint32_t uFontColor, uint32_t shadowColor, uint8_t textAlpha)
     {
         const auto& spacing = pFont->fr.abc[static_cast<uint8_t>(ch)];
         const int span = spacing.abcB;
@@ -185,8 +212,26 @@ namespace H3FontExtension
                     continue;
 
                 // 255 为正常前景，其余非零值为原版位图自带的阴影/过渡色（调色板索引 32）
-                const uint32_t color = (pixel == 0xFF) ? uFontColor : shadowColor;
-                writePixel<Is32>(rowBuf, startX + colIdx, color);
+                if (pixel == 0xFF)
+                {
+                    if (textAlpha == 255)
+                        writePixel<Is32>(rowBuf, startX + colIdx, uFontColor);
+                    else
+                        blendPixel<Is32>(rowBuf, startX + colIdx, uFontColor, textAlpha);
+                }
+                else
+                {
+                    // ERA DrawCharacterToPcx：非 255 的字形象素是阴影覆盖度，
+                    // 其 alpha 由字形像素与文本透明度共同决定
+                    const uint8_t shadowAlpha = (textAlpha == 255)
+                        ? 255
+                        : static_cast<uint8_t>(0xFFu
+                            - ((((256 - pixel) * (255 - textAlpha)) & 0xFF00u) >> 8));
+                    if (shadowAlpha == 255)
+                        writePixel<Is32>(rowBuf, startX + colIdx, shadowColor);
+                    else
+                        blendShadow<Is32>(rowBuf, startX + colIdx, shadowColor, shadowAlpha);
+                }
             }
 
             rowBuf += pOutputPcx->Pitch;
@@ -214,13 +259,13 @@ namespace H3FontExtension
      */
     template<bool Is32>
     static bool drawChar(fontExt* pFont, Bitmap16Bit* pOutputPcx, wchar_t wch,
-        int iX, int iY, uint32_t uFontColor, uint32_t shadowColor)
+        int iX, int iY, uint32_t uFontColor, uint32_t shadowColor, uint8_t textAlpha = 255)
     {
         auto cFont = pFont->ext_data;
 
         // 原版 ASCII 位图路径（字体缓冲区缺失时回退 GDI）
         if (cFont->UsesOriginalAscii(wch) && pFont->Data)
-            return drawCharBitmap<Is32>(pFont, pOutputPcx, wch, iX, iY, uFontColor, shadowColor);
+            return drawCharBitmap<Is32>(pFont, pOutputPcx, wch, iX, iY, uFontColor, shadowColor, textAlpha);
 
         // 非 GBK 字符 → 跳过（避免 GDI 渲染为方块）
         if (!extFont::IsEncodableChar(wch))
@@ -271,7 +316,7 @@ namespace H3FontExtension
 
             for (int colIdx = colStart; colIdx < colEnd; ++colIdx)
             {
-                const uint8_t alpha = glyphRow[colIdx];
+                const uint8_t alpha = scaleAlpha(glyphRow[colIdx], textAlpha);
                 if (alpha == 0)
                     continue;
 
@@ -282,7 +327,8 @@ namespace H3FontExtension
 
                 // Alpha 混合阴影（右下偏移 1 像素）
                 if (shadowRowBuf && px + 1 < pcxW && shadowRow[colIdx])
-                    blendShadow<Is32>(shadowRowBuf, px + 1, shadowColor, shadowRow[colIdx]);
+                    blendShadow<Is32>(shadowRowBuf, px + 1, shadowColor,
+                        scaleAlpha(shadowRow[colIdx], textAlpha));
             }
 
             rowBuf += pOutputPcx->Pitch;
@@ -390,7 +436,7 @@ namespace H3FontExtension
      * @param default_color 默认渲染颜色
      * @param shift       字形在行高内的垂直居中偏移
      * @param fontHeight  行高
-     * @param cursorPos   输入光标位置（可见字符索引，-1 = 无光标；每行从 0 起算）
+     * @param cursorPos   输入光标位置（原始文本字节索引，-1 = 无光标；每行从 0 起算）
      */
     template<bool Is32>
     static void drawLines(fontExt* pFont, Bitmap16Bit* pPcx, const std::vector<cleanLine>& textLines,
@@ -409,8 +455,9 @@ namespace H3FontExtension
             if (line.line_width == 0)
                 continue;
 
-            // 行超出文本框底部时停止（与原版 DrawStringExecute 按 fr.height 的行裁剪一致）
-            if (iY + startY + (rowIdx + 1) * fontHeight > bottomBound)
+            // 行超出文本框底部时停止（与原版 DrawBoundedString 的 currY == 0 首行例外一致）
+            const int lineRelY = startY + rowIdx * fontHeight;
+            if (lineRelY != 0 && lineRelY + fontHeight > iBoxHeight)
                 break;
 
             // 水平对齐：文本内 align 标签（ERA EML）优先于游戏传入的对齐参数
@@ -430,6 +477,7 @@ namespace H3FontExtension
 
             // 颜色跟踪
             uint32_t curColor = default_color;
+            uint8_t curAlpha = 255;
             std::size_t stopIdx = 0;
             const std::size_t stopCount = line.stops.size();
 
@@ -447,7 +495,7 @@ namespace H3FontExtension
                 return extFont->UsesOriginalAscii(wch) ? asciiLineY : gdiLineY;
             };
 
-            // 本行可见字符索引（与原始引擎 DrawStringExecute 的 colora 计数一致）
+            // 可见字符序号仅用于索引 advances；光标位置按原始字节计数
             int charIdx = 0;
 
             while (p < end)
@@ -457,6 +505,7 @@ namespace H3FontExtension
                 while (stopIdx < stopCount && line.stops[stopIdx].byte_pos == byte_pos)
                 {
                     curColor = line.stops[stopIdx].color;
+                    curAlpha = line.stops[stopIdx].alpha;
                     ++stopIdx;
                 }
 
@@ -470,12 +519,17 @@ namespace H3FontExtension
                 }
 
                 const uint8_t code = static_cast<uint8_t>(*p);
+                // 原版 DrawStringExecute 的 cursorPos/colora 按输入字节计数
+                // （中文 SoD 对双字节字符一次 +2）；必须比较字节偏移而非可见字符序号，
+                // 否则 DBCS 字符前的光标会提前出现。
+                const int cursorBytePos = static_cast<int>(byte_pos);
 
                 if (isSingleByte(code))
                 {
-                    drawChar<Is32>(pFont, pPcx, (wchar_t)code,
-                        curX, glyphY((wchar_t)code), curColor, shadowColor);
-                    if (cursorPos == charIdx)
+                    const wchar_t wch = extFont::SingleByteToWchar(code);
+                    drawChar<Is32>(pFont, pPcx, wch,
+                        curX, glyphY(wch), curColor, shadowColor, curAlpha);
+                    if (cursorPos == cursorBytePos)
                         drawChar<Is32>(pFont, pPcx, L'_', curX, glyphY(L'_'), default_color, shadowColor);
                     curX += line.advances[charIdx]; // 布局阶段预计算，绘制期零测量
                     ++p;
@@ -488,8 +542,8 @@ namespace H3FontExtension
                     {
                         const wchar_t wch = extFont::DBCSToWchar(code, nextCode);
                         drawChar<Is32>(pFont, pPcx, wch,
-                            curX, glyphY(wch), curColor, shadowColor);
-                        if (cursorPos == charIdx)
+                            curX, glyphY(wch), curColor, shadowColor, curAlpha);
+                        if (cursorPos == cursorBytePos)
                             drawChar<Is32>(pFont, pPcx, L'_', curX, glyphY(L'_'), default_color, shadowColor);
                         curX += line.advances[charIdx]; // 布局阶段预计算，绘制期零测量
                         p += 2;
@@ -498,9 +552,10 @@ namespace H3FontExtension
                     else
                     {
                         // 无效双字节，当单字节处理
-                        drawChar<Is32>(pFont, pPcx, (wchar_t)code,
-                            curX, glyphY((wchar_t)code), curColor, shadowColor);
-                        if (cursorPos == charIdx)
+                        const wchar_t wch = extFont::SingleByteToWchar(code);
+                        drawChar<Is32>(pFont, pPcx, wch,
+                            curX, glyphY(wch), curColor, shadowColor, curAlpha);
+                        if (cursorPos == cursorBytePos)
                             drawChar<Is32>(pFont, pPcx, L'_', curX, glyphY(L'_'), default_color, shadowColor);
                         curX += line.advances[charIdx]; // 布局阶段预计算，绘制期零测量
                         ++p;
@@ -519,8 +574,8 @@ namespace H3FontExtension
             }
 
             // 行尾光标（cursorPos 等于本行可见字符数）
-            if (cursorPos != -1 && cursorPos == charIdx)
-                drawChar<Is32>(pFont, pPcx, L'_', curX, glyphY(L'_'), curColor, shadowColor);
+            if (cursorPos != -1 && cursorPos == static_cast<int>(line.text.size()))
+                drawChar<Is32>(pFont, pPcx, L'_', curX, glyphY(L'_'), curColor, shadowColor, curAlpha);
         }
     }
 
@@ -541,7 +596,7 @@ namespace H3FontExtension
      * @param iBoxHeight  文本框像素高度
      * @param uColorIdx   颜色索引（游戏调色板索引）
      * @param uAlignFlags 对齐标志（font::EJustify 位掩码）
-     * @param iFontStyle  输入光标位置（可见字符索引，-1 = 无光标）
+     * @param iFontStyle  输入光标位置（原始文本字节索引，-1 = 无光标）
      */
     void __fastcall H3Font_DrawText(fontExt* pFont, void* /*edx*/, const char* szText, Bitmap16Bit* pPcx,
         int iX, int iY, int iBoxWidth, int iBoxHeight,
@@ -551,14 +606,15 @@ namespace H3FontExtension
             return;
 
         // ERA 共存适配：首绘时安装测量 Hook、恢复动态宽度并检测覆盖（原版为空操作）
-        ensureEraCompatibility();
+        if (gEraCompatPending)
+            ensureEraCompatibility();
 
         // 绘制前重新判定色深：此时 HD Mod 已完全初始化，判定最可靠，
         // 且能感知运行中的色深切换
         updateBitMode();
 
         // ========== 阶段一：解析颜色与字体度量 ==========
-        const uint32_t ci = (uColorIdx & 0x100) ? (uColorIdx & 0xFE) : (uColorIdx + 9);
+        const uint32_t ci = fontColorIndex(uColorIdx);
         const uint32_t default_color = gGetColor(pFont->p16, ci);
         const uint32_t highlight_color = gGetColor(pFont->p16, ci + 1);
         const uint32_t shadowColor = gGetColor(pFont->p16, ShadowColorIndex);
@@ -681,7 +737,7 @@ namespace H3FontExtension
                 startY = (iBoxHeight - totalH) / 2;
             }
         }
-        else if (uAlignFlags & font::BOTTOM_JUSTIFIED)
+        if (uAlignFlags & font::BOTTOM_JUSTIFIED)
         {
             uAlignFlags &= ~font::BOTTOM_JUSTIFIED;
             const int totalH = fontHeight * lineCount;

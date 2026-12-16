@@ -7,6 +7,7 @@
 
 #include "H3FontExtension.h"
 #include "config.h"
+#include "eraText.h"
 #include "textLayoutCore.h"
 
 #include <Windows.h>
@@ -86,6 +87,33 @@ namespace
         }
     };
 
+    /** @brief 测试 ERA 规范化时的 H3CN 扩展色名查找（red / blue） */
+    struct test_era_color_names
+    {
+        bool operator()(const char* name, std::size_t len, uint32_t& rgb) const
+        {
+            if (len == 3 && equalsIgnoreCaseAscii(name, "red", 3))
+            {
+                rgb = 0x00FF0000;
+                return true;
+            }
+            if (len == 4 && equalsIgnoreCaseAscii(name, "blue", 4))
+            {
+                rgb = 0x000000FF;
+                return true;
+            }
+            return false;
+        }
+    };
+
+    /** @brief 规范化 ERA EML 文本（测试用颜色表） */
+    std::string normalizeEraForTest(const char* text, bool oldClosingBracketOpt = false)
+    {
+        std::string out;
+        normalizeEraMarkup(text, out, test_era_color_names{}, oldClosingBracketOpt);
+        return out;
+    }
+
     /**
      * @brief 测试内嵌图片实现：DEF 名 "img" 宽度固定 4px
      *
@@ -158,12 +186,105 @@ namespace
         CHECK(rgb888ToRgb565(0xF8FC00) == 0xFFE0);
     }
 
+    void testFontColorIndex()
+    {
+        // 原版 font::GetColor：普通颜色方案从 1 起，调色板偏移 +9
+        CHECK(fontColorIndex(font::PRIMARY) == 10);
+        CHECK(fontColorIndex(font::WHITE) == 13);
+        CHECK(fontColorIndex(font::WHITE_PLAYER) == 19);
+
+        // CUSTOM_COLOR 置位时低 8 位即调色板索引（不能清掉低位 0x01）
+        CHECK(fontColorIndex(font::CUSTOM_COLOR) == 0);
+        CHECK(fontColorIndex(font::CUSTOM_COLOR | 1) == 1);
+        CHECK(fontColorIndex(font::CUSTOM_COLOR | 5) == 5);
+        CHECK(fontColorIndex(font::CUSTOM_COLOR | 255) == 255);
+    }
+
+    void testEraColorParsing()
+    {
+        eraTextColor color;
+
+        // ERA 短色名：g 为金色、r 为暗红（与 H3CN.toml 的 SoD_SP 配色不同）
+        parseEraColorToken("g", 1, test_era_color_names{}, color);
+        CHECK(!color.isDefault && color.rgb == 0xFFE794 && color.alpha == 255);
+        parseEraColorToken("r", 1, test_era_color_names{}, color);
+        CHECK(!color.isDefault && color.rgb == 0xF2223E);
+        parseEraColorToken("a", 1, test_era_color_names{}, color);
+        CHECK(!color.isDefault && color.rgb == 0x00FFFF);
+
+        // 6 位十六进制：不透明 RGB
+        parseEraColorToken("FF0000", 6, test_era_color_names{}, color);
+        CHECK(!color.isDefault && color.rgb == 0xFF0000 && color.alpha == 255);
+
+        // 8 位十六进制：RRGGBBAA
+        parseEraColorToken("FF000080", 8, test_era_color_names{}, color);
+        CHECK(!color.isDefault && color.rgb == 0xFF0000 && color.alpha == 0x80);
+
+        // 少于 7 位的十六进制按数值处理（ERA TryStrToInt('$...') 语义）
+        parseEraColorToken("F00", 3, test_era_color_names{}, color);
+        CHECK(!color.isDefault && color.rgb == 0x000F00 && color.alpha == 255);
+
+        // 旧 H3CN 的 # 前缀写法仍兼容
+        parseEraColorToken("#00FF00", 7, test_era_color_names{}, color);
+        CHECK(!color.isDefault && color.rgb == 0x00FF00);
+
+        // 名称回退查找
+        parseEraColorToken("red", 3, test_era_color_names{}, color);
+        CHECK(!color.isDefault && color.rgb == 0xFF0000);
+
+        // 未知颜色回退默认色
+        parseEraColorToken("notacolor", 9, test_era_color_names{}, color);
+        CHECK(color.isDefault);
+
+        // ERA NameColor API 动态注册颜色（大小写不敏感）
+        registerEraDynamicColor("MyColor", 0x80112233u);
+        parseEraColorToken("MYCOLOR", 7, test_era_color_names{}, color);
+        CHECK(!color.isDefault && color.rgb == 0x112233 && color.alpha == 0x80);
+    }
+
+    void testEraMarkupNormalize()
+    {
+        // 颜色标签规范化为显式 8 位状态标签
+        CHECK(normalizeEraForTest("a{~red}b") == "}a{~FF0000FF}b");
+
+        // 原生 {}：ERA 语义为金色高亮，} 出栈恢复
+        CHECK(normalizeEraForTest("a{x}b") == "}a{~FFE794FF}x}b");
+
+        // {~} 关闭最近的颜色块
+        CHECK(normalizeEraForTest("a{~red}b{~}c") == "}a{~FF0000FF}b}c");
+
+        // 嵌套：关闭 blue 后恢复 red
+        CHECK(normalizeEraForTest("a{~red}{~blue}b{~}c") ==
+            "}a{~FF0000FF}{~0000FFFF}b{~FF0000FF}c");
+
+        // {~text} 无 color 属性时保持当前颜色，只更新对齐
+        CHECK(normalizeEraForTest("a{~red}{~text align=center}b") ==
+            "}a{~FF0000FF}{~FF0000FF align=center}b");
+
+        // 显式换行后补发状态（新行首的标签）
+        CHECK(normalizeEraForTest("a{~red}b\nc") == "}a{~FF0000FF}b\n{~FF0000FF}c");
+
+        // 对齐单独的块：默认颜色 + align
+        CHECK(normalizeEraForTest("a{~text align=center}b") ==
+            "}a{~text align=center}b");
+
+        // OldClosingBracketOpt：单个 } 清空全部打开标签
+        CHECK(normalizeEraForTest("a{~red}{~blue}b}", true) ==
+            "}a{~FF0000FF}{~0000FFFF}b}");
+
+        // GBK 尾字节恰为 '{' / '}' 的字符必须按双字节字符处理
+        CHECK(normalizeEraForTest("A\x81\x7B" "B{~red}x") ==
+            "}A\x81\x7B" "B{~FF0000FF}x");
+    }
+
     void testEncodingTables()
     {
         // 默认 GBK（CP936）：可表示性判定与双字节往返
         CHECK(extFont::IsEncodableChar(L'A'));
         CHECK(extFont::IsEncodableChar(L'中'));
         CHECK(!extFont::IsEncodableChar(L'\uD55C')); // 韩文音节不在 GBK
+        CHECK(extFont::SingleByteToWchar('A') == L'A');
+        CHECK(extFont::SingleByteToWchar(0x80) == L'\u20AC'); // GBK 单字节欧元符号
 
         // GBK 编码往返：L'中' → WideCharToMultiByte 反查字节 → DBCSToWchar 还原
         char gbk[2] = {};
@@ -209,6 +330,7 @@ namespace
         CHECK(extFont::IsEncodableChar(L'あ'));
         CHECK(checkCodePageRoundTrip(932, L'あ'));
         CHECK(extFont::IsEncodableChar(L'\uFF71')); // 半角片假名 ｱ（单字节 0xB1）
+        CHECK(extFont::SingleByteToWchar(0xB1) == L'\uFF71');
         CHECK(!isDBCSLeadByte(0x82, 0x3F));         // Shift-JIS 尾字节下限 0x40
 
         // 代码页 0：使用系统 ANSI 代码页（GetACP）
@@ -275,6 +397,193 @@ namespace
             CHECK(lines[0].text == "a");
             CHECK(lines[1].text == "b");
         }
+    }
+
+    void testWrappedLineMetrics()
+    {
+        // 按词折行：`a b c d` 在 3px 下是 `a b` / `c d`，不是逐字符折行的 3 行
+        wrappedLineMetrics metrics = measureWrappedLines(test_width{}, test_images{}, true, "a b c d", 3);
+        CHECK(metrics.count == 2);
+        CHECK(metrics.maxWidth == 3);
+
+        // 最大行宽必须与实际拆行一致（`a bb` 4px，而不是贪心起点含空格的 6px）
+        metrics = measureWrappedLines(test_width{}, test_images{}, true, "a bb cc", 6);
+        CHECK(metrics.count == 2);
+        CHECK(metrics.maxWidth == 4);
+
+        // 块级图片的占位行计入行数
+        metrics = measureWrappedLines(test_width{}, test_images{}, true, "abc {~>img block} def", 30);
+        CHECK(metrics.count == 4);
+        CHECK(metrics.maxWidth == 4);
+
+        // 显式换行
+        metrics = measureWrappedLines(test_width{}, test_images{}, true, "a\nb", 10);
+        CHECK(metrics.count == 2);
+        CHECK(metrics.maxWidth == 1);
+
+        // 空文本
+        metrics = measureWrappedLines(test_width{}, test_images{}, true, "", 10);
+        CHECK(metrics.count == 0);
+        CHECK(metrics.maxWidth == 0);
+
+        // 中文超宽词按字符填充当前行，与 splitTextIntoLines 一致
+        metrics = measureWrappedLines(test_width{}, test_images{}, true, "\xD6\xD0\xCE\xC4\xB2\xE2\xCA\xD4", 4);
+        CHECK(metrics.count == 2);
+        CHECK(metrics.maxWidth == 4);
+    }
+
+    void testEraNormalizedLayout()
+    {
+        // 颜色状态跨显式换行保持
+        std::string text = normalizeEraForTest("a{~red}b\nc");
+        std::vector<textLineStruct> lines;
+        splitTextIntoLines(test_width{}, test_images{}, true, text.c_str(), 10, lines);
+        CHECK(lines.size() == 2);
+        if (lines.size() == 2)
+        {
+            cleanLine first;
+            preprocessLine(test_width{}, test_colors_eml{}, test_images{}, true, lines[0],
+                0x00111111, 0x00222222, true, first);
+            cleanLine second;
+            preprocessLine(test_width{}, test_colors_eml{}, test_images{}, true, lines[1],
+                0x00111111, 0x00222222, true, second);
+
+            CHECK(first.text == "ab");
+            CHECK(!first.stops.empty() && first.stops[0].color == 0x00FF0000);
+            CHECK(second.text == "c");
+            CHECK(!second.stops.empty() && second.stops[0].color == 0x00FF0000);
+        }
+
+        // ERA 原生 {} 高亮为金色
+        text = normalizeEraForTest("a{x}b");
+        lines.clear();
+        splitTextIntoLines(test_width{}, test_images{}, true, text.c_str(), 10, lines);
+        CHECK(lines.size() == 1);
+        if (lines.size() == 1)
+        {
+            cleanLine clean;
+            preprocessLine(test_width{}, test_colors_eml{}, test_images{}, true, lines[0],
+                0x00111111, 0x00222222, true, clean);
+            CHECK(clean.text == "axb");
+            CHECK(!clean.stops.empty() && clean.stops[0].byte_pos == 1);
+            CHECK(!clean.stops.empty() && clean.stops[0].color == 0x00FFE794);
+        }
+
+        // 块级图片行继承对齐标签；图片后恢复颜色状态
+        text = normalizeEraForTest("{~text align=center}{~>img block}abc");
+        lines.clear();
+        splitTextIntoLines(test_width{}, test_images{}, true, text.c_str(), 30, lines);
+        CHECK(lines.size() == 3);
+        if (lines.size() == 3)
+        {
+            cleanLine imageLine;
+            preprocessLine(test_width{}, test_colors_eml{}, test_images{}, true, lines[0],
+                0x00111111, 0x00222222, true, imageLine);
+            CHECK(imageLine.align == font::CENTER_JUSTIFIED);
+            CHECK(imageLine.images.size() == 1);
+
+            cleanLine textLine;
+            preprocessLine(test_width{}, test_colors_eml{}, test_images{}, true, lines[2],
+                0x00111111, 0x00222222, true, textLine);
+            CHECK(textLine.align == font::CENTER_JUSTIFIED);
+            CHECK(textLine.text == "abc");
+        }
+
+        // 块级图片后的换行不应额外生成空行
+        text = normalizeEraForTest("{~>img block}\nb");
+        lines.clear();
+        splitTextIntoLines(test_width{}, test_images{}, true, text.c_str(), 30, lines);
+        CHECK(lines.size() == 3);
+        if (lines.size() == 3)
+        {
+            CHECK(lines[0].line_width == 4);
+            CHECK(lines[1].line_width == 0);
+            cleanLine textLine;
+            preprocessLine(test_width{}, test_colors_eml{}, test_images{}, true, lines[2],
+                0x00111111, 0x00222222, true, textLine);
+            CHECK(textLine.text == "b");
+        }
+
+        // 颜色状态跨块级图片保持
+        text = normalizeEraForTest("{~red}{~>img block}abc");
+        lines.clear();
+        splitTextIntoLines(test_width{}, test_images{}, true, text.c_str(), 30, lines);
+        CHECK(lines.size() == 3);
+        if (lines.size() == 3)
+        {
+            cleanLine textLine;
+            preprocessLine(test_width{}, test_colors_eml{}, test_images{}, true, lines[2],
+                0x00111111, 0x00222222, true, textLine);
+            CHECK(textLine.text == "abc");
+            CHECK(!textLine.stops.empty() && textLine.stops[0].color == 0x00FF0000);
+        }
+
+        // 标签后紧跟空格：标签不能因宽度为 0 被丢弃，后续文本仍须着色
+        text = normalizeEraForTest("{~red} abc");
+        lines.clear();
+        splitTextIntoLines(test_width{}, test_images{}, true, text.c_str(), 10, lines);
+        CHECK(lines.size() == 1);
+        if (lines.size() == 1)
+        {
+            cleanLine textLine;
+            preprocessLine(test_width{}, test_colors_eml{}, test_images{}, true, lines[0],
+                0x00111111, 0x00222222, true, textLine);
+            CHECK(textLine.text == " abc"); // ERA 保留标签后的行首空格
+            CHECK(!textLine.stops.empty() && textLine.stops[0].color == 0x00FF0000);
+        }
+
+        // 对齐标签后紧跟空格同样保持对齐
+        text = normalizeEraForTest("{~text align=center} abc");
+        lines.clear();
+        splitTextIntoLines(test_width{}, test_images{}, true, text.c_str(), 10, lines);
+        CHECK(lines.size() == 1);
+        if (lines.size() == 1)
+        {
+            cleanLine textLine;
+            preprocessLine(test_width{}, test_colors_eml{}, test_images{}, true, lines[0],
+                0x00111111, 0x00222222, true, textLine);
+            CHECK(textLine.text == " abc");
+            CHECK(textLine.align == font::CENTER_JUSTIFIED);
+        }
+
+        // 显式换行后的行首空格：ERA 保留，且测量行数与拆分结果一致
+        text = normalizeEraForTest("a\n  b");
+        lines.clear();
+        splitTextIntoLines(test_width{}, test_images{}, true, text.c_str(), 10, lines);
+        CHECK(lines.size() == 2);
+        if (lines.size() == 2)
+        {
+            cleanLine textLine;
+            preprocessLine(test_width{}, test_colors_eml{}, test_images{}, true, lines[1],
+                0x00111111, 0x00222222, true, textLine);
+            CHECK(textLine.text == "  b");
+            CHECK(lines[1].line_width == 3);
+        }
+        CHECK(measureWrappedLines(test_width{}, test_images{}, true, text.c_str(), 10).count == 2);
+    }
+
+    void testEmlTextTagKeepsColor()
+    {
+        textLineStruct src;
+        src.text = "{~red}{~text align=center}x";
+        src.line_width = 1;
+
+        cleanLine clean;
+        preprocessLine(test_width{}, test_colors_eml{}, test_images{}, true, src,
+            0x00111111, 0x00222222, true, clean);
+        CHECK(clean.text == "x");
+        CHECK(clean.align == font::CENTER_JUSTIFIED);
+        CHECK(!clean.stops.empty() && clean.stops[0].color == 0x00FF0000);
+
+        // RRGGBBAA 的透明度进入 colorStop（供绘制阶段混合）
+        textLineStruct alphaSrc;
+        alphaSrc.text = "{~FF000080}x";
+        alphaSrc.line_width = 1;
+        cleanLine alphaClean;
+        preprocessLine(test_width{}, test_colors_eml{}, test_images{}, true, alphaSrc,
+            0x00111111, 0x00222222, true, alphaClean);
+        CHECK(alphaClean.text == "x");
+        CHECK(!alphaClean.stops.empty() && alphaClean.stops[0].alpha == 0x80);
     }
 
     void testSplitColorCodeWidth()
@@ -545,6 +854,11 @@ namespace
         CHECK(spec.isBlock && spec.mirror);
         CHECK(spec.valign == imageVAlign::Bottom);
         CHECK(spec.fromY == 1 && spec.sliceHeight == 8 && spec.offsetY == 2);
+
+        // 第二段索引非法时按 ERA ReadEmlIntValue 默认 0，且不影响 group 解析
+        inlineImageSpec badSecond;
+        CHECK(parseInlineImageTag(">img:1:xyz", 10, badSecond));
+        CHECK(badSecond.group == 1 && badSecond.frame == 0);
 
         // valign 大小写不敏感
         const char top[] = ">img valign=TOP";
@@ -907,12 +1221,18 @@ int main()
     testIsSingleByte();
     testIsDBCSLeadByte();
     testRgb888ToRgb565();
+    testFontColorIndex();
+    testEraColorParsing();
+    testEraMarkupNormalize();
     testEncodingTables();
     testLegacyEncodings();
     testSplitWords();
     testSplitCJK();
     testSplitLongCJKWordFill();
     testSplitExplicitNewline();
+    testWrappedLineMetrics();
+    testEraNormalizedLayout();
+    testEmlTextTagKeepsColor();
     testSplitColorCodeWidth();
     testPreprocessColors();
     testColorDisabled();

@@ -7,6 +7,8 @@
 #include "H3FontExtensionInternal.h"
 
 #include "defImage.h"
+#include "eraCompat.h"
+#include "eraText.h"
 #include "log.h"
 #include "textLayoutCore.h"
 
@@ -220,6 +222,28 @@ namespace H3FontExtension
         return ok;
     }
 
+    /** @brief 匹配 ERA 模式下尚未命中的 H3CN 命名颜色（兼容 SoD_SP 扩展色名） */
+    static bool lookupH3cnColorName(const char* name, std::size_t len, uint32_t& rgb)
+    {
+        std::string key(name, len);
+        for (char& c : key)
+            c = asciiToLower(c);
+        const auto it = gTextColorMap.find(key);
+        if (it == gTextColorMap.end())
+            return false;
+        rgb = it->second.rgb888;
+        return true;
+    }
+
+    /** @brief ERA 模式下先把 EML 规范化为显式状态标签；原版环境零开销直接返回 */
+    static const char* normalizeEraText(const char* text, std::string& storage)
+    {
+        if (!isEraEnvironment())
+            return text;
+        normalizeEraMarkup(text, storage, lookupH3cnColorName, isEraOldClosingBracketOpt());
+        return storage.c_str();
+    }
+
     /**
      * @brief 解析并准备内嵌图片锚点公共数据（生产实现）
      *
@@ -259,15 +283,17 @@ namespace H3FontExtension
 
         if (spec.isBlock)
         {
-            // 块级图片：height 属性限制切片总高，按字体行高拆分为多行切片
-            const int sliceTotalH = (spec.sliceHeight > 0) ? std::min(spec.sliceHeight, frameH) : frameH;
-            const int numLines = std::max(1, (sliceTotalH + fontHeight - 1) / fontHeight);
+            // 与 ERA 一致：height 属性只决定行数与 valign/offset 计算，
+            // 实际逐行切片仍按完整帧高进行（ToTaggedText 的切片公式使用
+            // ImgBlock.Height，而不是 SliceHeight）。
+            const int sliceAttrH = (spec.sliceHeight > 0) ? spec.sliceHeight : frameH;
+            const int numLines = std::max(1, (sliceAttrH + fontHeight - 1) / fontHeight);
 
             int offY = 0;
             switch (spec.valign)
             {
-            case imageVAlign::Bottom: offY = numLines * fontHeight - sliceTotalH; break;
-            case imageVAlign::Middle: offY = (numLines * fontHeight - sliceTotalH) / 2; break;
+            case imageVAlign::Bottom: offY = numLines * fontHeight - sliceAttrH; break;
+            case imageVAlign::Middle: offY = (numLines * fontHeight - sliceAttrH) / 2; break;
             case imageVAlign::Top:
             default:                  offY = 0; break;
             }
@@ -276,7 +302,7 @@ namespace H3FontExtension
 
             anchor.numLines = numLines;
             anchor.sliceStartY = 0; // 与 ERA 行重建公式一致（from-y 暂不支持）
-            anchor.sliceHeight = sliceTotalH;
+            anchor.sliceHeight = frameH;
             anchor.offsetY = offY;
         }
         else
@@ -430,8 +456,10 @@ namespace H3FontExtension
 
         // 函数级复用缓冲（跨调用保留容量，避免每帧堆分配；不与其他入口共享）
         static std::vector<textLineStruct> scratch;
+        static std::string normalizedScratch;
         scratch.clear();
-        splitTextIntoLines(font_width{pFont}, def_image_metrics{pFont}, gTextColorEnabled, szText, iBoxWidth, scratch);
+        const char* const layoutText = normalizeEraText(szText, normalizedScratch);
+        splitTextIntoLines(font_width{pFont}, def_image_metrics{pFont}, gTextColorEnabled, layoutText, iBoxWidth, scratch);
 
         slot.lines.clear();
         slot.lines.reserve(scratch.size());
@@ -462,9 +490,25 @@ namespace H3FontExtension
         const extFont* font = nullptr; ///< 创建时的扩展字库
         int box_width = 0;              ///< 拆行宽度（不涉及的测量恒为 0）
         int value = 0;                 ///< 测量结果
+        bool eraTextMode = false;      ///< 是否按 ERA EML 文本模式测量
     };
 
     static constexpr std::size_t MeasureCacheSize = 64;
+
+    /**
+     * @brief 应用 [MessageBox] 宽度约束
+     *
+     * 逐个边界处理，避免 DDraw 初始化前 BoxWidthMax 仍为 -1 时
+     * std::clamp(min, max) 出现 min > max 的未定义行为。
+     */
+    static int clampBoxWidth(int width)
+    {
+        if (gBoxWidthMin > 0 && width < gBoxWidthMin)
+            width = gBoxWidthMin;
+        if (gBoxWidthMax >= 0 && width > gBoxWidthMax)
+            width = gBoxWidthMax;
+        return width;
+    }
 
     /**
      * @brief 带缓存的测量入口（直接映射缓存，键 = 文本 + 字体 + 宽度）
@@ -479,6 +523,7 @@ namespace H3FontExtension
         if (slot.hash == hash
             && slot.font == pFont->ext_data
             && slot.box_width == box_width
+            && slot.eraTextMode == isEraEnvironment()
             && slot.text == text)
         {
             return slot.value;
@@ -488,6 +533,7 @@ namespace H3FontExtension
         slot.text = text;
         slot.font = pFont->ext_data;
         slot.box_width = box_width;
+        slot.eraTextMode = isEraEnvironment();
         slot.value = compute();
         return slot.value;
     }
@@ -507,8 +553,10 @@ namespace H3FontExtension
 
         // 独立复用缓冲（不与布局缓存的拆行缓冲共享，避免潜在重入相互踩踏）
         static std::vector<textLineStruct> scratch;
+        static std::string normalizedScratch;
         scratch.clear();
-        splitTextIntoLines(font_width{pFont}, def_image_metrics{pFont}, gTextColorEnabled, szText, iBoxWidth, scratch);
+        const char* const layoutText = normalizeEraText(szText, normalizedScratch);
+        splitTextIntoLines(font_width{pFont}, def_image_metrics{pFont}, gTextColorEnabled, layoutText, iBoxWidth, scratch);
         for (const auto& line : scratch)
         {
             lines.emplace_back(line.text.c_str());
@@ -550,7 +598,7 @@ namespace H3FontExtension
 
             if (wordWidth > maxWidth)
                 maxWidth = wordWidth;
-            return std::clamp(maxWidth, gBoxWidthMin, gBoxWidthMax);
+            return clampBoxWidth(maxWidth);
         });
     }
 
@@ -567,34 +615,11 @@ namespace H3FontExtension
         static measureCacheEntry cache[MeasureCacheSize];
         return cachedMeasure(cache, pFont, szText, iBoxWidth, [&]()
         {
-            int maxWidth = 0;
-            int line_width = 0;
-
-            forEachVisibleChar(font_width{pFont}, def_image_metrics{pFont}, szText,
-                [&](tokenType type, int width, int /*bytes*/, const char* /*code*/, std::size_t /*codeLen*/)
-                {
-                    if (type == tokenType::NEWLINE)
-                    {
-                        if (line_width > maxWidth)
-                            maxWidth = line_width;
-                        line_width = 0;
-                    }
-                    else
-                    {
-                        if (line_width + width > iBoxWidth)
-                        {
-                            if (line_width > maxWidth)
-                                maxWidth = line_width;
-                            line_width = 0;
-                        }
-                        line_width += width;
-                    }
-                    return true;
-                });
-
-            if (line_width > maxWidth)
-                maxWidth = line_width;
-            return maxWidth;
+            static std::string normalizedScratch;
+            const char* const layoutText = normalizeEraText(szText, normalizedScratch);
+            // 复用实际拆行算法（原版 LongestWrappedLineWidth 与 fillLinesVector 同规则）
+            return measureWrappedLines(font_width{pFont}, def_image_metrics{pFont},
+                gTextColorEnabled, layoutText, iBoxWidth).maxWidth;
         });
     }
 
@@ -609,54 +634,11 @@ namespace H3FontExtension
         static measureCacheEntry cache[MeasureCacheSize];
         return cachedMeasure(cache, pFont, szText, iBoxWidth, [&]()
         {
-            int lineCount = 1;
-            int line_width = 0;
-
-            forEachVisibleChar(font_width{pFont}, def_image_metrics{pFont}, szText,
-                [&](tokenType type, int width, int /*bytes*/, const char* code, std::size_t codeLen)
-                {
-                    if (type == tokenType::NEWLINE)
-                    {
-                        ++lineCount;
-                        line_width = 0;
-                    }
-                    else if (type == tokenType::IMAGE)
-                    {
-                        imageTokenMetrics info;
-                        if (!def_image_metrics{pFont}(code, codeLen, info))
-                            return true; // 解析失败：零宽跳过
-
-                        if (info.isBlock)
-                        {
-                            // 块级图片：前后强制换行 + 额外占位行（与 splitTextIntoLines 一致）
-                            if (line_width > 0)
-                                ++lineCount;
-                            lineCount += info.numLines - 1;
-                            line_width = 0;
-                            return true;
-                        }
-
-                        // 行内图片按占位宽度参与折行计算
-                        if (line_width + info.width > iBoxWidth)
-                        {
-                            ++lineCount;
-                            line_width = 0;
-                        }
-                        line_width += info.width;
-                    }
-                    else
-                    {
-                        if (line_width + width > iBoxWidth)
-                        {
-                            ++lineCount;
-                            line_width = 0; // 当前字符归入新行
-                        }
-                        line_width += width;
-                    }
-                    return true;
-                });
-
-            return lineCount;
+            static std::string normalizedScratch;
+            const char* const layoutText = normalizeEraText(szText, normalizedScratch);
+            // 复用实际拆行算法（原版 LineLength 与 fillLinesVector 同规则）
+            return measureWrappedLines(font_width{pFont}, def_image_metrics{pFont},
+                gTextColorEnabled, layoutText, iBoxWidth).count;
         });
     }
 
@@ -784,6 +766,14 @@ namespace H3FontExtension
             return 0;
         }
 
+        // 单字节扩展字符（CP932 半角片假名、CP936 欧元符号等）与绘制路径
+        // 一致走扩展字库宽度；仅原版 ASCII 位图路径查询游戏字体表。
+        if (pFont->ext_data)
+        {
+            const wchar_t wch = extFont::SingleByteToWchar(currChar);
+            if (!pFont->ext_data->UsesOriginalAscii(wch))
+                return pFont->ext_data->GetAdvanceWidth(wch);
+        }
         const auto& spacing = pFont->fr.abc[currChar];
         return spacing.abcA + spacing.abcB + spacing.abcC;
     }

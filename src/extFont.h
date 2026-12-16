@@ -110,6 +110,15 @@ namespace H3FontExtension
         static wchar_t DBCSToWchar(uint8_t lead, uint8_t trail);
 
         /**
+         * @brief 单字节 → wchar_t 转换（按当前代码页）
+         *
+         * ASCII 原样返回；CP932 半角片假名（0xA1-0xDF）、CP936 欧元符号（0x80）
+         * 等单字节扩展字符经 MultiByteToWideChar 转换，与原版按 wchar 取字形的
+         * 扩展字体路径一致。无效字节回退原始字节值。
+         */
+        static wchar_t SingleByteToWchar(uint8_t byte);
+
+        /**
          * @brief 判断字符是否在当前字符集可表示（不可表示 → 跳过以避方块）
          */
         static bool IsEncodableChar(wchar_t wch);

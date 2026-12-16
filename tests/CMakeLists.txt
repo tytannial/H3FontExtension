@@ -8,6 +8,7 @@
 add_executable(H3CNTests
     H3CNTests.cpp
     "${CMAKE_SOURCE_DIR}/src/config.cpp"
+    "${CMAKE_SOURCE_DIR}/src/eraText.cpp"
     "${CMAKE_SOURCE_DIR}/src/extFont.cpp"
     "${CMAKE_SOURCE_DIR}/src/glyphRasterizer.cpp"
     "${CMAKE_SOURCE_DIR}/src/glyphRasterizerDWrite.cpp"

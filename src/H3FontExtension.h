@@ -111,6 +111,7 @@ namespace H3FontExtension
     {
         std::size_t byte_pos; ///< 在 cleanText 中的字节偏移
         uint32_t  color;   ///< 切换后的渲染颜色（已转换为当前色深格式）
+        uint8_t   alpha = 255; ///< 文本透明度（ERA EML 的 RRGGBBAA 末字节；默认不透明）
     };
 
     /**
@@ -167,6 +168,24 @@ namespace H3FontExtension
         const uint32_t g = (color >> 8) & 0xFF;
         const uint32_t b = color & 0xFF;
         return static_cast<uint16_t>(((r >> 3) << 11) | ((g >> 2) << 5) | (b >> 3));
+    }
+
+    /**
+     * @brief 将游戏颜色方案（font::TColor）转换为调色板索引
+     *
+     * 对应原版 font::GetColor / DrawStringExecute 的取色规则：
+     *   - CUSTOM_COLOR（0x100）置位：低 8 位即调色板索引；
+     *   - 否则：颜色方案编号 + 9（PRIMARY=1 → 调色板 10）。
+     * 注意自定义颜色的掩码必须去掉 0x100，而不是清掉低位的 0x01。
+     *
+     * @param colorScheme 游戏传入的 font::TColor 值
+     * @return 基准色的调色板索引（高亮色由调用方在该索引上 +1）
+     */
+    constexpr inline uint32_t fontColorIndex(uint32_t colorScheme)
+    {
+        if (colorScheme & static_cast<uint32_t>(font::CUSTOM_COLOR))
+            return colorScheme & ~static_cast<uint32_t>(font::CUSTOM_COLOR);
+        return colorScheme + 9;
     }
 
     // ============================================================
