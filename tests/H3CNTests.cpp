@@ -6,6 +6,7 @@
 //===----------------------------------------------------------------------===//
 
 #include "H3FontExtension.h"
+#include "chatInputCore.h"
 #include "config.h"
 #include "eraText.h"
 #include "glyphRasterizer.h"
@@ -13,6 +14,7 @@
 #include "textLayoutCore.h"
 
 #include <Windows.h>
+#include <cwchar>
 #include <cstdio>
 #include <cstring>
 #include <string>
@@ -345,6 +347,181 @@ namespace
 
         // 恢复默认 GBK，避免影响后续用例
         extFont::InitEncodingTables(936);
+    }
+
+    /** @brief 按代码页把宽字符串转成多字节（测试辅助） */
+    std::string encodeWide(uint32_t codePage, const wchar_t* text)
+    {
+        const int length = static_cast<int>(std::wcslen(text));
+        if (length == 0)
+            return {};
+        const int bytes = ::WideCharToMultiByte(codePage, 0, text, length, nullptr, 0, nullptr, nullptr);
+        if (bytes <= 0)
+            return {};
+        std::string result(static_cast<std::size_t>(bytes), '\0');
+        ::WideCharToMultiByte(codePage, 0, text, length, result.data(), bytes, nullptr, nullptr);
+        return result;
+    }
+
+    void testChatDbcsBoundaries()
+    {
+        extFont::InitEncodingTables(936);
+
+        // A(1) + 中(D6 D0) + B(1)
+        const std::string text = "A" "\xD6\xD0" "B";
+        CHECK(text.size() == 4);
+        CHECK(chatInput::charLengthAt(text, 0) == 1);
+        CHECK(chatInput::charLengthAt(text, 1) == 2);
+        CHECK(chatInput::charLengthAt(text, 3) == 1);
+
+        CHECK(chatInput::normalizeCursor(text, 0) == 0);
+        CHECK(chatInput::normalizeCursor(text, 1) == 1);
+        CHECK(chatInput::normalizeCursor(text, 2) == 1); // 字符中间归到起始位置
+        CHECK(chatInput::normalizeCursor(text, 3) == 3);
+        CHECK(chatInput::normalizeCursor(text, 4) == 4);
+        CHECK(chatInput::normalizeCursor(text, 99) == 4);
+
+        CHECK(chatInput::previousBoundary(text, 0) == 0);
+        CHECK(chatInput::previousBoundary(text, 1) == 0);
+        CHECK(chatInput::previousBoundary(text, 2) == 0); // 中间位置归一到“中”，再取其前一字符 A
+        CHECK(chatInput::previousBoundary(text, 3) == 1); // 中 之前是 A
+        CHECK(chatInput::previousBoundary(text, 4) == 3); // B 之前是中
+
+        CHECK(chatInput::nextBoundary(text, 0) == 1);
+        CHECK(chatInput::nextBoundary(text, 1) == 3);
+        CHECK(chatInput::nextBoundary(text, 2) == 3); // 中间位置跳到字符之后
+        CHECK(chatInput::nextBoundary(text, 3) == 4);
+        CHECK(chatInput::nextBoundary(text, 4) == 4);
+    }
+
+    void testChatCommitConversion()
+    {
+        // 控制字符、原版颜色标签字符、非 BMP 字符（代理对）均不能进入聊天缓冲
+        const wchar_t input[] = L"你好，H3!{x}\t\n世界" L"\xD83D\xDE00";
+        const std::string converted = chatInput::convertCommitText(
+            input, std::wcslen(input), 936);
+        const std::string expected = encodeWide(936, L"你好，H3!x世界");
+        CHECK(converted == expected);
+        CHECK(converted.find('{') == std::string::npos);
+        CHECK(converted.find('}') == std::string::npos);
+        CHECK(converted.find('\n') == std::string::npos);
+        CHECK(converted.size() == expected.size());
+
+        // 非法代理项、空指针与空串安全
+        const wchar_t loneSurrogate[] = { 0xD83D, L'A' };
+        CHECK(chatInput::convertCommitText(loneSurrogate, 2, 936) == "A");
+        CHECK(chatInput::convertCommitText(nullptr, 10, 936).empty());
+        CHECK(chatInput::convertCommitText(L"", 0, 936).empty());
+
+        // 当前代码页无法表示的字符跳过，不产生 '?' 或 best-fit 替换
+        extFont::InitEncodingTables(950); // Big5
+        const std::string big5 = chatInput::convertCommitText(L"あ中", 2, 950);
+        CHECK(big5 == encodeWide(950, L"中"));
+
+        extFont::InitEncodingTables(1252);
+        const std::string latin = chatInput::convertCommitText(L"中A", 2, 1252);
+        CHECK(latin == "A");
+
+        extFont::InitEncodingTables(936);
+    }
+
+    void testChatEditKeys()
+    {
+        extFont::InitEncodingTables(936);
+        const std::string text = "A" "\xD6\xD0" "B"; // A + 中 + B，长度 4
+
+        // 左/右在双字节字符两侧整字跳跃
+        auto edit = chatInput::evaluateEditKey(text, 3, 0x4B); // Left，光标在“中”后
+        CHECK(edit.handled && !edit.erase && edit.cursor == 1);
+        edit = chatInput::evaluateEditKey(text, 1, 0x4D);      // Right，光标在“中”前
+        CHECK(edit.handled && !edit.erase && edit.cursor == 3);
+
+        // 退格/Delete 整字删除（0x0E、0x7F 两种退格编码都覆盖）
+        edit = chatInput::evaluateEditKey(text, 3, 0x0E);
+        CHECK(edit.handled && edit.erase && edit.eraseStart == 1 && edit.eraseCount == 2
+            && edit.cursor == 1);
+        edit = chatInput::evaluateEditKey(text, 3, 0x7F);
+        CHECK(edit.handled && edit.erase && edit.eraseStart == 1 && edit.eraseCount == 2);
+        edit = chatInput::evaluateEditKey(text, 1, 0x53); // Delete，光标在“中”前
+        CHECK(edit.handled && edit.erase && edit.eraseStart == 1 && edit.eraseCount == 2
+            && edit.cursor == 1);
+
+        // 单字节字符周围保持原版按字节处理
+        CHECK(!chatInput::evaluateEditKey(text, 0, 0x4B).handled); // 行首 Left
+        CHECK(!chatInput::evaluateEditKey(text, 4, 0x4D).handled); // 行尾 Right
+        CHECK(!chatInput::evaluateEditKey(text, 3, 0x4D).handled); // B 前 Right（单字节）
+        CHECK(!chatInput::evaluateEditKey(text, 3, 0x53).handled); // B 前 Delete（单字节）
+        CHECK(!chatInput::evaluateEditKey(text, 1, 0x0E).handled); // A 后 Backspace（单字节）
+
+        // 光标异常落在“中”的尾字节上：先归一，不拆字
+        edit = chatInput::evaluateEditKey(text, 2, 0x4B); // Left → 字符起点
+        CHECK(edit.handled && !edit.erase && edit.cursor == 1);
+        edit = chatInput::evaluateEditKey(text, 2, 0x4D); // Right → 越过“中”
+        CHECK(edit.handled && !edit.erase && edit.cursor == 3);
+        edit = chatInput::evaluateEditKey(text, 2, 0x0E); // Backspace → 只归一
+        CHECK(edit.handled && !edit.erase && edit.cursor == 1);
+        edit = chatInput::evaluateEditKey(text, 2, 0x53); // Delete → 只归一
+        CHECK(edit.handled && !edit.erase && edit.cursor == 1);
+
+        // 纯 ASCII：全部交还原版
+        for (int key : { 0x4B, 0x4D, 0x0E, 0x7F, 0x53 })
+            CHECK(!chatInput::evaluateEditKey("abc", 1, key).handled);
+    }
+
+    void testChatInsertText()
+    {
+        extFont::InitEncodingTables(936);
+        const std::string chinese = encodeWide(936, L"中文");
+        CHECK(chinese.size() == 4);
+
+        // 中间插入：光标始终落在整字边界上
+        std::string text = "AB";
+        std::size_t cursor = 1;
+        CHECK(chatInput::insertText(text, cursor, chinese, 100, {}));
+        CHECK(text == std::string("A") + chinese + "B");
+        CHECK(cursor == 5);
+
+        // 光标位于双字节字符中间：先归到字符起点，不拆字
+        text = "A" "\xD6\xD0" "B";
+        cursor = 2;
+        CHECK(chatInput::insertText(text, cursor, "x", 100, {}));
+        CHECK(text == "Ax" "\xD6\xD0" "B");
+        CHECK(cursor == 2);
+
+        // 缓冲区余量不足：只接受完整的“中”，拒绝半个双字节字符
+        text = "AB";
+        cursor = 1;
+        CHECK(chatInput::insertText(text, cursor, chinese, 5, {})); // 最大长度5，仅可放2字节
+        CHECK(text == std::string("A") + encodeWide(936, L"中") + "B");
+        CHECK(cursor == 3);
+
+        // 再放不下一个完整字符时返回 false 且原文不变
+        text = "A" "\xD6\xD0" "B";
+        cursor = 3;
+        CHECK(!chatInput::insertText(text, cursor, chinese, 4, {}));
+        CHECK(text == "A" "\xD6\xD0" "B");
+        CHECK(cursor == 3);
+
+        // 像素/行宽约束（由调用方以 fits 回调提供）：整字回退
+        text = "AB";
+        cursor = 1;
+        const auto maxLen = [](const std::string& candidate) { return candidate.size() <= 4; };
+        CHECK(chatInput::insertText(text, cursor, chinese, 100, maxLen));
+        CHECK(text == std::string("A") + encodeWide(936, L"中") + "B");
+        CHECK(cursor == 3);
+
+        text = "AB";
+        cursor = 1;
+        const auto tooLong = [](const std::string& candidate) { return candidate.size() <= 3; };
+        CHECK(!chatInput::insertText(text, cursor, chinese, 100, tooLong));
+        CHECK(text == "AB");
+        CHECK(cursor == 1);
+
+        // 仅有一字节余量：必须拒绝整个双字节字符
+        text = "A";
+        cursor = 1;
+        CHECK(!chatInput::insertText(text, cursor, chinese, 2, {}));
+        CHECK(text == "A");
     }
 
     void testSplitWords()
@@ -1190,6 +1367,7 @@ namespace
             "[General]\n"
             "TextColor = false\n"
             "DebugLog = true\n"
+            "ChatInput = false\n"
             "CodePage = 950\n"
             "[MessageBox]\n"
             "BoxWidthMin = 300\n"
@@ -1223,6 +1401,7 @@ namespace
 
         CHECK(!cfg.textColor);
         CHECK(cfg.debugLog);
+        CHECK(!cfg.chatInput);
         CHECK(cfg.codePage == 950);
         CHECK(cfg.boxWidthMin == 300);
         CHECK(cfg.boxWidthMax == 800);
@@ -1259,6 +1438,7 @@ namespace
         CHECK(cfg.codePage == 0);
         CHECK(cfg.textColor);
         CHECK(!cfg.debugLog);
+        CHECK(cfg.chatInput);
         CHECK(cfg.boxWidthMax == -1);
     }
 
@@ -1490,6 +1670,10 @@ int main()
     testEraMarkupNormalize();
     testEncodingTables();
     testLegacyEncodings();
+    testChatDbcsBoundaries();
+    testChatCommitConversion();
+    testChatInsertText();
+    testChatEditKeys();
     testSplitWords();
     testSplitCJK();
     testSplitLongCJKWordFill();

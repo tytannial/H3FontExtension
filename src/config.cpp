@@ -74,6 +74,7 @@ namespace H3FontExtension
             // 通用配置：[General]
             cfg.textColor = config["General"]["TextColor"].value_or(true);
             cfg.debugLog = config["General"]["DebugLog"].value_or(false);
+            cfg.chatInput = config["General"]["ChatInput"].value_or(true);
 
             // 字符集代码页：0 或无效值 = 系统 ANSI（GetACP，由 InitEncodingTables 解析）
             const int codePage = config["General"]["CodePage"].value_or(0);

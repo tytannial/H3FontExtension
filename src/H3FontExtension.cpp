@@ -1,5 +1,6 @@
 #include "H3FontExtensionInternal.h"
 
+#include "chatInput.h"
 #include "config.h"
 #include "defImage.h"
 #include "eraCompat.h"
@@ -52,6 +53,10 @@ namespace H3FontExtension
         if (!pFont)
             return pFont;
 
+        // 窗口子类化在 DDraw 初始化时也会尝试；这里再兜底一次，
+        // 兼容字体加载早于/晚于主窗口生命周期的启动顺序。
+        chatInput::attachToGameWindow();
+
         // 精确匹配 → 回退默认字体；不使用 operator[] 以免为未知字体插入空条目
         auto it = gExtFontTable.find(fntName);
         if (it == gExtFontTable.end())
@@ -91,6 +96,9 @@ namespace H3FontExtension
         // ERA 共存适配：DDraw 初始化时尝试检测 ERA 是否已挂载（原版环境不执行）
         if (gEraCompatPending)
             onDirectDrawInitEraCompat();
+
+        // 此时游戏主窗口已创建：挂接 IME 消息子类（可重复调用，同一窗口只挂一次）
+        chatInput::attachToGameWindow();
 
         const auto maxWidth = getScreenWidth(gPatcher) - 64 * 2;
         if (gBoxWidthMax < 0)
@@ -258,6 +266,9 @@ namespace H3FontExtension
         // 若 ERA 随后挂载并覆盖测量入口，绘制时检测到后再重装到其 Hook 链外层。
         installImmediateTextHooks();
         installMeasureHooks();
+
+        // 中文聊天输入：校验目标版本后包装编辑框 Hook；主窗口在 DDraw 初始化时挂接
+        chatInput::initializeGameInput(gPluginInstance, config.chatInput);
 
         // 采集全部 Hook 入口跳转指令与 wogcn 宽度补丁快照（供 ERA 挂载检测/宽度恢复）
         captureEraCompatSnapshots();

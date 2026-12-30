@@ -36,6 +36,7 @@ namespace H3FontExtension
     {
         bool textColor = true;       ///< [General].TextColor 文本颜色开关
         bool debugLog = false;       ///< [General].DebugLog 绘制诊断日志开关
+        bool chatInput = true;       ///< [General].ChatInput IME 中文聊天输入开关
         uint32_t codePage = 0;       ///< [General].CodePage（0 = 系统 ANSI GetACP）
         int boxWidthMin = 0;         ///< [MessageBox].BoxWidthMin
         int boxWidthMax = -1;        ///< [MessageBox].BoxWidthMax

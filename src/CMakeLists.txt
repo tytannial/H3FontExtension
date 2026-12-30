@@ -4,6 +4,10 @@
 
 add_library(H3CN SHARED
     dllmain.cpp
+    chatInput.cpp
+    chatInput.h
+    chatInputCore.cpp
+    chatInputCore.h
     config.cpp
     config.h
     defImage.cpp
