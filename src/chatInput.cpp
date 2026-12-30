@@ -484,6 +484,20 @@ namespace H3FontExtension::chatInput
          */
         int handleDbcsEdit(void* object, gameMessage* msg, onKeyPressFn original)
         {
+            // 只有方向/删除类按键才可能涉及 DBCS 边界；普通字符按键直接交还原版，
+            // 避免每次击键都复制编辑框文本
+            switch (msg->subType)
+            {
+            case 0x4B: // Left
+            case 0x4D: // Right
+            case 0x0E: // Backspace 扫描码
+            case 0x7F: // 已转换的 KEYCODE_ASCII_DEL
+            case 0x53: // Delete
+                break;
+            default:
+                return original(object, msg);
+            }
+
             auto* entry = static_cast<gameTextEntry*>(object);
             std::string text = getEntryText(entry);
             const editKeyResult edit = evaluateEditKey(text, entry->cursorIndex, msg->subType);
@@ -555,10 +569,12 @@ namespace H3FontExtension::chatInput
         bool handleChatWindowMessage(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam,
             LRESULT& result)
         {
-            void* chat = activeChatIfFocused();
-
-            if (chat && (msg == WM_KEYDOWN || msg == WM_KEYUP))
+            // 键消息占窗口消息的绝大多数：仅在需要时解析当前聊天控件，
+            // 避免每条鼠标/定时器消息都走 IsBadReadPtr + 虚表读取
+            if (msg == WM_KEYDOWN || msg == WM_KEYUP)
             {
+                if (!activeChatIfFocused())
+                    return false;
                 if (wParam == VK_PROCESSKEY)
                 {
                     result = 0;
@@ -569,6 +585,7 @@ namespace H3FontExtension::chatInput
                     result = 0;
                     return true;
                 }
+                return false;
             }
 
             switch (msg)
@@ -579,7 +596,7 @@ namespace H3FontExtension::chatInput
                 return true;
 
             case WM_IME_STARTCOMPOSITION:
-                if (chat)
+                if (activeChatIfFocused())
                 {
                     gImeComposing = true;
                     positionImeWindows(hwnd);
@@ -589,7 +606,7 @@ namespace H3FontExtension::chatInput
                 break;
 
             case WM_IME_COMPOSITION:
-                if (chat)
+                if (activeChatIfFocused())
                 {
                     if (lParam & GCS_RESULTSTR)
                         collectImeResult(hwnd);
@@ -604,7 +621,7 @@ namespace H3FontExtension::chatInput
                 break;
 
             case WM_IME_ENDCOMPOSITION:
-                if (chat)
+                if (activeChatIfFocused())
                 {
                     gImeComposing = false;
                     result = 0;
@@ -613,7 +630,7 @@ namespace H3FontExtension::chatInput
                 break;
 
             case WM_IME_CHAR:
-                if (chat)
+                if (activeChatIfFocused())
                 {
                     // 组合结果已由 WM_IME_COMPOSITION 直接读取，屏蔽默认
                     // DefWindowProc 再生成的 WM_IME_CHAR，避免重复或 '?'。
