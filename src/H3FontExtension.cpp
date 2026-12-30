@@ -203,6 +203,11 @@ namespace H3FontExtension
                 gTextColorMap.emplace(name, namedColor{ rgb, rgb888ToRgb565(rgb) });
         }
 
+        // ---------- 初始化字符集编码表 ----------
+        // 必须在构建字体之前：PreloadCommon 在 extFont 构造期间按当前代码页
+        // 预渲染常用字符，依赖已构建的 DBCS 判定/转换表。
+        extFont::InitEncodingTables(gCodePage);
+
         // 构建字体映射表（配置项校验在 loadPluginConfig 完成，此处仅处理系统字体加载失败）
         gExtFontTable.clear();
         for (const fontOptions& font : config.fonts)
@@ -228,10 +233,6 @@ namespace H3FontExtension
             }
             gExtFontTable.insert_or_assign(font.name, std::move(loaded));
         }
-
-        // ---------- 初始化字符集编码表 ----------
-        // 无论配置是否加载成功都必须初始化（默认 0 = 系统 ANSI），否则双字节文本无法解析
-        extFont::InitEncodingTables(gCodePage);
 
         logInfo("配置摘要：%u 个字体映射、%u 个命名颜色；文字颜色 %s；消息框宽度限制 [%d, %d]；代码页 %u",
             static_cast<unsigned>(gExtFontTable.size()),

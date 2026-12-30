@@ -168,6 +168,22 @@ namespace H3FontExtension
          */
         int GetAdvanceWidth(wchar_t ch);
 
+#ifdef H3CN_TESTS
+        // 测试探针：只用于验证预渲染/缓存行为，不参与生产逻辑
+        bool IsGlyphCached(wchar_t ch) const
+        {
+            return glyph_cache && glyph_cache[static_cast<uint16_t>(ch)] != nullptr;
+        }
+        bool IsShadowCached(wchar_t ch) const
+        {
+            return shadow_cache && shadow_cache[static_cast<uint16_t>(ch)] != nullptr;
+        }
+        bool IsAdvanceCached(wchar_t ch) const
+        {
+            return width_cache && width_cache[static_cast<uint16_t>(ch)] >= 0;
+        }
+#endif
+
     private:
         /**
          * @brief 按当前代码页预渲染常用字符（单字节可转换字符 + 代码页常用双字节区）

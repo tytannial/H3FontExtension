@@ -28,6 +28,7 @@ target_compile_definitions(H3CNTests PRIVATE
     NOMINMAX
     UNICODE
     _UNICODE
+    H3CN_TESTS
 )
 
 target_compile_options(H3CNTests PRIVATE /utf-8 /W4 /sdl /external:anglebrackets /external:W0)

@@ -1655,6 +1655,51 @@ namespace
         }
     }
 
+    /**
+     * @brief PreloadCommon：常用双字节字符/单字节扩展字符与阴影掩膜确实进入缓存
+     *
+     * 回归点：
+     *   - CP932 单字节 0xA1 必须按 Unicode U+FF61 预渲染，而不是按字节值 U+00A1
+     *   - 常用双字节区（GBK 一级字库）在编码表就绪后必须被预渲染
+     *   - DrawShadow 字体的阴影掩膜也应预热，避免首次绘制再做逐像素合成
+     */
+    void testExtFontPreload()
+    {
+        // CP932 单字节扩展字符：0xA1 → U+FF61（半角片假名）
+        extFont::InitEncodingTables(932);
+        extFont cp932("SimSun", 16, 16, false, true, 0, 0, 0, 0, false, false, true);
+        CHECK(cp932.IsLoaded());
+        if (cp932.IsLoaded())
+        {
+            CHECK(extFont::SingleByteToWchar(0xA1) == 0xFF61);
+            CHECK(cp932.IsAdvanceCached(0xFF61));
+            CHECK(!cp932.IsAdvanceCached(0x00A1));
+            CHECK(cp932.IsAdvanceCached(L'A')); // 全系统字体模式：ASCII 也被预缓存
+        }
+
+        // GBK：常用汉字（中 D6D0）应被预渲染；阴影掩膜同步预热
+        extFont::InitEncodingTables(936);
+        extFont gbk("SimSun", 16, 16, false, true, 0, 0, 0, 0, true, true, true);
+        CHECK(gbk.IsLoaded());
+        if (gbk.IsLoaded())
+        {
+            const wchar_t zhong = extFont::DBCSToWchar(0xD6, 0xD0);
+            CHECK(zhong == 0x4E2D);
+            CHECK(gbk.IsAdvanceCached(zhong));
+            CHECK(gbk.IsGlyphCached(zhong));
+            CHECK(gbk.IsShadowCached(zhong));
+            // CP936 欧元符号 0x80 → U+20AC 也是单字节扩展字符
+            CHECK(extFont::SingleByteToWchar(0x80) == 0x20AC);
+            CHECK(gbk.IsAdvanceCached(0x20AC));
+            // OriginalAscii：ASCII 走原版位图，不浪费缓存
+            CHECK(!gbk.IsAdvanceCached(L'A'));
+            CHECK(!gbk.IsShadowCached(L'A'));
+        }
+
+        // 恢复默认测试代码页，避免影响其它测试
+        extFont::InitEncodingTables(936);
+    }
+
 } // namespace
 
 int main()
@@ -1704,6 +1749,7 @@ int main()
     testUtf8FontNames();
     testGlyphRasterizer();
     testExtFontAutoHeight();
+    testExtFontPreload();
 
     std::printf("H3CNTests: %d checks, %d failures\n", gChecks, gFailures);
     return (gFailures == 0) ? 0 : 1;

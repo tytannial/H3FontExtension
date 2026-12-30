@@ -7,6 +7,7 @@
 #include "log.h"
 
 #include <Windows.h>
+#include <algorithm>
 #include <cstring>
 #include <utility>
 
@@ -255,7 +256,9 @@ namespace H3FontExtension
         pool.Init(static_cast<std::size_t>(bufferWidth) * effective_height);
         glyph_cache = std::make_unique<uint8_t*[]>(0x10000);  // 值初始化 = nullptr
         shadow_cache = std::make_unique<uint8_t*[]>(0x10000); // 值初始化 = nullptr
-        width_cache = std::make_unique<int16_t[]>(0x10000);   // 值初始化 = 0
+        // 宽度缓存以 -1 表示"尚未测量"，与合法的 0 宽度（组合字符等）区分
+        width_cache = std::make_unique<int16_t[]>(0x10000);
+        std::fill_n(width_cache.get(), 0x10000, static_cast<int16_t>(-1));
 
         // 预缓存常用 ASCII 字形及宽度（原版位图模式下 ASCII 不经后端，无需预热）
         if (!bOriginalAscii)
@@ -306,9 +309,19 @@ namespace H3FontExtension
         {
             if (gLeadByteTable[c] != 0)
                 continue;
-            if (GetGlyphAlpha(static_cast<wchar_t>(c)))
+            // 必须走 SingleByteToWchar：CP932 半角片假名等单字节扩展字符
+            // 的 Unicode 映射与字节值并不相同
+            const wchar_t wch = SingleByteToWchar(static_cast<uint8_t>(c));
+            if (!wch)
+                continue;
+            // OriginalAscii 下 ASCII 走原版 .fnt 位图，系统字形与宽度缓存不会被使用
+            if (original_ascii && wch >= 0x20 && wch <= 0x7E)
+                continue;
+            if (GetGlyphAlpha(wch))
                 ++glyphCount;
-            GetAdvanceWidth(static_cast<wchar_t>(c));
+            GetAdvanceWidth(wch);
+            if (draw_shadow)
+                GetGlyphShadow(wch);
         }
 
         // 常用双字节区（按编码字节区间；同一 lead 内 trail 数值单调，端点对齐标准常用区）
@@ -331,6 +344,8 @@ namespace H3FontExtension
                     if (GetGlyphAlpha(wch))
                         ++glyphCount;
                     GetAdvanceWidth(wch);
+                    if (draw_shadow)
+                        GetGlyphShadow(wch);
                 }
             }
         }
@@ -379,7 +394,7 @@ namespace H3FontExtension
             return glyph_width; // 回退
 
         const int16_t cached = width_cache[static_cast<uint16_t>(ch)];
-        if (cached != 0)
+        if (cached >= 0)
             return cached;
 
         const int w = rasterizer->GetAdvanceWidth(ch);
