@@ -259,6 +259,7 @@ namespace H3FontExtension
         dst.stops.reserve(4); // 典型行的颜色切换次数很少，避免小规模多次扩容
         dst.advances.clear();
         dst.images.clear();
+        dst.glyphs.clear();
 
         if (src.line_width == 0)
             return;

@@ -269,24 +269,15 @@ namespace H3FontExtension
      * @param uFontColor 前景色（已转换为当前色深格式）
      * @return 是否实际绘制了像素
      */
+    /**
+     * @brief 将已解析的 alpha/阴影掩膜绘制到目标位图
+     */
     template<bool Is32>
-    static bool drawChar(fontExt* pFont, Bitmap16Bit* pOutputPcx, wchar_t wch,
-        int iX, int iY, uint32_t uFontColor, uint32_t shadowColor, uint8_t textAlpha = 255)
+    static bool drawGlyphAlpha(fontExt* pFont, Bitmap16Bit* pOutputPcx,
+        const uint8_t* glyph, const uint8_t* shadowData,
+        int iX, int iY, uint32_t uFontColor, uint32_t shadowColor, uint8_t textAlpha)
     {
         auto cFont = pFont->ext_data;
-
-        // 原版 ASCII 位图路径（字体缓冲区缺失时回退系统字体后端）
-        if (cFont->UsesOriginalAscii(wch) && pFont->Data)
-            return drawCharBitmap<Is32>(pFont, pOutputPcx, wch, iX, iY, uFontColor, shadowColor, textAlpha);
-
-        // 非当前代码页字符 → 跳过（避免系统字体渲染为方块）
-        if (!extFont::IsEncodableChar(wch))
-            return false;
-
-        const uint8_t* glyph = cFont->GetGlyphAlpha(wch);
-        if (!glyph)
-            return false;
-
         const int glyphW = cFont->glyph_width;
         const int glyphH = cFont->EffectiveHeight(); // 含底部扩展空间
         const int pcxW = pOutputPcx->Width;
@@ -315,8 +306,7 @@ namespace H3FontExtension
         const uint8_t* glyphRow = glyph + static_cast<size_t>(rowStart) * glyphW;
 
         // 预合成阴影掩膜（字形内部重叠位置已抑制，渲染期无需再读相邻像素）
-        const uint8_t* shadowData = drawShadow ? cFont->GetGlyphShadow(wch) : nullptr;
-        const uint8_t* shadowRow = shadowData
+        const uint8_t* shadowRow = (drawShadow && shadowData)
             ? shadowData + static_cast<size_t>(rowStart) * glyphW : nullptr;
 
         for (int rowIdx = rowStart; rowIdx < rowEnd; ++rowIdx)
@@ -350,6 +340,71 @@ namespace H3FontExtension
         }
 
         return true;
+    }
+
+    template<bool Is32>
+    static bool drawChar(fontExt* pFont, Bitmap16Bit* pOutputPcx, wchar_t wch,
+        int iX, int iY, uint32_t uFontColor, uint32_t shadowColor, uint8_t textAlpha = 255)
+    {
+        auto cFont = pFont->ext_data;
+
+        // 原版 ASCII 位图路径（字体缓冲区缺失时回退系统字体后端）
+        if (cFont->UsesOriginalAscii(wch) && pFont->Data)
+            return drawCharBitmap<Is32>(pFont, pOutputPcx, wch, iX, iY, uFontColor, shadowColor, textAlpha);
+
+        // 非当前代码页字符 → 跳过（避免系统字体渲染为方块）
+        if (!extFont::IsEncodableChar(wch))
+            return false;
+
+        const uint8_t* glyph = cFont->GetGlyphAlpha(wch);
+        if (!glyph)
+            return false;
+
+        const uint8_t* shadow = cFont->draw_shadow ? cFont->GetGlyphShadow(wch) : nullptr;
+        return drawGlyphAlpha<Is32>(pFont, pOutputPcx, glyph, shadow,
+            iX, iY, uFontColor, shadowColor, textAlpha);
+    }
+
+    /**
+     * @brief 绘制布局阶段已解析好掩膜指针的字符（绘制热路径）
+     *
+     * glyph 来自 cleanLine.glyphs：nullptr 表示原版 .fnt 位图 ASCII 或无可用字形。
+     * 系统字体的阴影掩膜位于 alpha 相邻块（布局阶段已预热并保证已生成），
+     * 这里直接按 glyphBytes 偏移取用，不再查字形缓存/可编码表。
+     */
+    template<bool Is32>
+    static bool drawResolvedChar(fontExt* pFont, Bitmap16Bit* pOutputPcx, wchar_t wch,
+        const uint8_t* glyph, int iX, int iY, uint32_t uFontColor, uint32_t shadowColor,
+        uint8_t textAlpha = 255)
+    {
+        auto cFont = pFont->ext_data;
+
+        if (cFont->UsesOriginalAscii(wch) && pFont->Data)
+            return drawCharBitmap<Is32>(pFont, pOutputPcx, wch, iX, iY, uFontColor, shadowColor, textAlpha);
+        if (!glyph)
+            return false;
+
+        const std::size_t glyphBytes =
+            static_cast<std::size_t>(cFont->glyph_width) * cFont->EffectiveHeight();
+        const uint8_t* shadow = cFont->draw_shadow ? glyph + glyphBytes : nullptr;
+        return drawGlyphAlpha<Is32>(pFont, pOutputPcx, glyph, shadow,
+            iX, iY, uFontColor, shadowColor, textAlpha);
+    }
+
+    /** @brief 优先使用布局缓存中的字形掩膜，缺失时回退到通用绘制入口 */
+    template<bool Is32>
+    static void drawLineChar(fontExt* pFont, Bitmap16Bit* pOutputPcx, const cleanLine& line, int charIdx,
+        wchar_t wch, int iX, int iY, uint32_t uFontColor, uint32_t shadowColor, uint8_t textAlpha)
+    {
+        if (charIdx >= 0 && static_cast<std::size_t>(charIdx) < line.glyphs.size())
+        {
+            drawResolvedChar<Is32>(pFont, pOutputPcx, wch, line.glyphs[static_cast<std::size_t>(charIdx)],
+                iX, iY, uFontColor, shadowColor, textAlpha);
+        }
+        else
+        {
+            drawChar<Is32>(pFont, pOutputPcx, wch, iX, iY, uFontColor, shadowColor, textAlpha);
+        }
     }
 
     /**
@@ -539,7 +594,7 @@ namespace H3FontExtension
                 if (isSingleByte(code))
                 {
                     const wchar_t wch = extFont::SingleByteToWchar(code);
-                    drawChar<Is32>(pFont, pPcx, wch,
+                    drawLineChar<Is32>(pFont, pPcx, line, charIdx, wch,
                         curX, glyphY(wch), curColor, shadowColor, curAlpha);
                     if (cursorPos == cursorBytePos)
                         drawChar<Is32>(pFont, pPcx, L'_', curX, glyphY(L'_'), default_color, shadowColor);
@@ -553,7 +608,7 @@ namespace H3FontExtension
                     if (isDBCSLeadByte(code, nextCode))
                     {
                         const wchar_t wch = extFont::DBCSToWchar(code, nextCode);
-                        drawChar<Is32>(pFont, pPcx, wch,
+                        drawLineChar<Is32>(pFont, pPcx, line, charIdx, wch,
                             curX, glyphY(wch), curColor, shadowColor, curAlpha);
                         if (cursorPos == cursorBytePos)
                             drawChar<Is32>(pFont, pPcx, L'_', curX, glyphY(L'_'), default_color, shadowColor);
@@ -565,7 +620,7 @@ namespace H3FontExtension
                     {
                         // 无效双字节，当单字节处理
                         const wchar_t wch = extFont::SingleByteToWchar(code);
-                        drawChar<Is32>(pFont, pPcx, wch,
+                        drawLineChar<Is32>(pFont, pPcx, line, charIdx, wch,
                             curX, glyphY(wch), curColor, shadowColor, curAlpha);
                         if (cursorPos == cursorBytePos)
                             drawChar<Is32>(pFont, pPcx, L'_', curX, glyphY(L'_'), default_color, shadowColor);

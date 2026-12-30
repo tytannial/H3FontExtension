@@ -370,6 +370,59 @@ namespace H3FontExtension
             return prepareImageAnchor(font, code, len, anchor);
         }
     };
+
+    /**
+     * @brief 布局阶段解析每个可见字符的字形掩膜指针（绘制热路径缓存）
+     *
+     * 与 cleanLine.text 中的字符一一对应：
+     *   - 原版 .fnt 位图 ASCII 或无可用字形 → nullptr
+     *   - 系统字体字形 → GetGlyphAlpha 返回的 alpha 掩膜；需要阴影时同步预热
+     *     相邻的阴影掩膜块（分配器在 draw_shadow 时为每个字形预留两块）
+     *
+     * 字形掩膜来自地址稳定的字形池且永不失效，因此可以安全地随布局缓存长期保存。
+     */
+    static void resolveLineGlyphs(const fontExt* pFont, cleanLine& line)
+    {
+        extFont* const font = pFont->ext_data;
+        line.glyphs.clear();
+        line.glyphs.reserve(line.advances.size());
+
+        const char* const data = line.text.data();
+        const std::size_t size = line.text.size();
+        for (std::size_t i = 0; i < size; )
+        {
+            const uint8_t code = static_cast<uint8_t>(data[i]);
+            wchar_t wch = 0;
+            std::size_t step = 1;
+
+            if (isSingleByte(code))
+            {
+                wch = extFont::SingleByteToWchar(code);
+            }
+            else if (i + 1 < size && isDBCSLeadByte(code, static_cast<uint8_t>(data[i + 1])))
+            {
+                wch = extFont::DBCSToWchar(code, static_cast<uint8_t>(data[i + 1]));
+                step = 2;
+            }
+            else
+            {
+                // preprocessLine 会丢弃无效双字节首字节，这里仅作防御
+                line.glyphs.push_back(nullptr);
+                ++i;
+                continue;
+            }
+
+            const uint8_t* alpha = nullptr;
+            if (!(font->UsesOriginalAscii(wch) && pFont->Data) && extFont::IsEncodableChar(wch))
+            {
+                alpha = font->GetGlyphAlpha(wch);
+                if (alpha && font->draw_shadow)
+                    font->GetGlyphShadow(wch); // 预热阴影块，绘制时按 alpha + glyphBytes 直接取用
+            }
+            line.glyphs.push_back(alpha);
+            i += step;
+        }
+    }
     // ============================================================
     // Section 4: 布局缓存
     // ============================================================
@@ -492,6 +545,7 @@ namespace H3FontExtension
         {
             slot.lines.emplace_back();
             preprocessLine(font_width{pFont}, color_resolver{}, def_image_collector{pFont}, gTextColorEnabled, rawLine, default_color, highlight_color, is32bit, slot.lines.back());
+            resolveLineGlyphs(pFont, slot.lines.back());
         }
         return slot.lines;
     }

@@ -128,6 +128,9 @@ namespace H3FontExtension
         std::vector<colorStop> stops;   ///< 按 byte_pos 升序排列的颜色变更点
         std::vector<uint16_t> advances; ///< 每个可见字符的步进宽度（布局阶段预计算，绘制期零测量）
         std::vector<imageAnchor> images; ///< 内嵌 DEF 图片锚点（按 bytePos 升序）
+        /// 每个可见字符解析后的 alpha 掩膜指针（nullptr = 原版 .fnt 字形或无可用字形）；
+        /// 由生产布局在创建时预热，绘制热路径不再逐字符查询字形缓存
+        std::vector<const uint8_t*> glyphs;
     };
 
     // ============================================================
