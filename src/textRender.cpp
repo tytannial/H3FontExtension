@@ -29,6 +29,27 @@ namespace H3FontExtension
         return static_cast<uint8_t>((x + (x >> 8) + 1) >> 8);
     }
 
+    /**
+     * @brief 32 位 RGB888 的 alpha 混合（R/B 双通道并行）
+     *
+     * (fg & 0x00FF00FF) 把 B 放在低 16 位、R 放在高 16 位；两个通道各自与
+     * alpha/inv 相乘后单通道乘积不超过 255×255，不会跨 16 位进位，因此一次
+     * 32 位乘法即可同时处理 R 和 B。再对两个 16 位通道并行执行 (x+(x>>8)+1)>>8，
+     * 与 div255 逐像素完全等价；G 通道单独计算。
+     */
+    static inline uint32_t blendRgb32(uint32_t fgColor, uint32_t bgColor, uint8_t alpha)
+    {
+        const uint32_t inv = 255u - alpha;
+        const uint32_t product =
+            (fgColor & 0x00FF00FFu) * alpha + (bgColor & 0x00FF00FFu) * inv;
+        const uint32_t lanes = product + ((product >> 8) & 0x00FF00FFu) + 0x00010001u;
+        const uint32_t rb = (lanes >> 8) & 0x00FF00FFu;
+
+        uint32_t g = ((fgColor >> 8) & 0xFFu) * alpha + ((bgColor >> 8) & 0xFFu) * inv;
+        g = (g + (g >> 8) + 1u) >> 8;
+        return rb | (g << 8);
+    }
+
     /** @brief alpha 混合前景色（Is32=true: RGB888，false: RGB565） */
     template<bool Is32>
     static inline void blendPixel(uint8_t* rowBuf, int col, uint32_t fgColor, uint8_t alpha)
@@ -46,12 +67,7 @@ namespace H3FontExtension
         if constexpr (Is32)
         {
             uint32_t* dst = reinterpret_cast<uint32_t*>(rowBuf) + col;
-            const uint32_t bg = *dst;
-            const uint32_t inv = 255u - alpha;
-            const uint32_t r = div255(((fgColor >> 16) & 0xFF) * alpha + ((bg >> 16) & 0xFF) * inv);
-            const uint32_t g = div255(((fgColor >> 8) & 0xFF) * alpha + ((bg >> 8) & 0xFF) * inv);
-            const uint32_t b = div255((fgColor & 0xFF) * alpha + (bg & 0xFF) * inv);
-            *dst = (r << 16) | (g << 8) | b;
+            *dst = blendRgb32(fgColor, *dst, alpha);
         }
         else
         {
@@ -86,12 +102,7 @@ namespace H3FontExtension
             }
 
             uint32_t* dst = reinterpret_cast<uint32_t*>(rowBuf) + col;
-            const uint32_t bg = *dst;
-            const uint32_t inv = 255u - alpha;
-            const uint32_t r = div255(((shadowColor >> 16) & 0xFF) * alpha + ((bg >> 16) & 0xFF) * inv);
-            const uint32_t g = div255(((shadowColor >> 8) & 0xFF) * alpha + ((bg >> 8) & 0xFF) * inv);
-            const uint32_t b = div255((shadowColor & 0xFF) * alpha + (bg & 0xFF) * inv);
-            *dst = (r << 16) | (g << 8) | b;
+            *dst = blendRgb32(shadowColor, *dst, alpha);
         }
         else
         {
