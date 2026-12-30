@@ -236,13 +236,38 @@ namespace H3FontExtension
         return true;
     }
 
-    /** @brief ERA 模式下先把 EML 规范化为显式状态标签；原版环境零开销直接返回 */
-    static const char* normalizeEraText(const char* text, std::string& storage)
+    /**
+     * @brief ERA 模式下先把 EML 规范化为显式状态标签；原版环境零开销直接返回
+     *
+     * 规范化结果按原文缓存：同一段文本在一次对话框构建中会被多个测量 Hook
+     * （行数/行宽/最长单词/换行宽）与最终拆行分别请求，避免重复规范化。
+     * 直接映射 32 槽，命中时零拷贝返回缓存内的规范化文本。
+     */
+    static const char* normalizeEraText(const char* text)
     {
         if (!isEraEnvironment())
             return text;
-        normalizeEraMarkup(text, storage, lookupH3cnColorName, isEraOldClosingBracketOpt());
-        return storage.c_str();
+
+        struct normalizedEntry
+        {
+            uint64_t hash = 0;
+            std::string input;
+            std::string output;
+        };
+        static constexpr std::size_t CacheSize = 32;
+        static normalizedEntry cache[CacheSize];
+
+        const uint64_t hash = fnv1aHashN(text, std::strlen(text));
+        normalizedEntry& slot = cache[hash % CacheSize];
+        if (slot.hash == hash && slot.input == text)
+            return slot.output.c_str();
+
+        std::string normalized;
+        normalizeEraMarkup(text, normalized, lookupH3cnColorName, isEraOldClosingBracketOpt());
+        slot.hash = hash;
+        slot.input = text;
+        slot.output.swap(normalized);
+        return slot.output.c_str();
     }
 
     /**
@@ -457,9 +482,8 @@ namespace H3FontExtension
 
         // 函数级复用缓冲（跨调用保留容量，避免每帧堆分配；不与其他入口共享）
         static std::vector<textLineStruct> scratch;
-        static std::string normalizedScratch;
         scratch.clear();
-        const char* const layoutText = normalizeEraText(szText, normalizedScratch);
+        const char* const layoutText = normalizeEraText(szText);
         splitTextIntoLines(font_width{pFont}, def_image_metrics{pFont}, gTextColorEnabled, layoutText, iBoxWidth, scratch);
 
         slot.lines.clear();
@@ -554,9 +578,8 @@ namespace H3FontExtension
 
         // 独立复用缓冲（不与布局缓存的拆行缓冲共享，避免潜在重入相互踩踏）
         static std::vector<textLineStruct> scratch;
-        static std::string normalizedScratch;
         scratch.clear();
-        const char* const layoutText = normalizeEraText(szText, normalizedScratch);
+        const char* const layoutText = normalizeEraText(szText);
         splitTextIntoLines(font_width{pFont}, def_image_metrics{pFont}, gTextColorEnabled, layoutText, iBoxWidth, scratch);
         for (const auto& line : scratch)
         {
@@ -616,8 +639,7 @@ namespace H3FontExtension
         static measureCacheEntry cache[MeasureCacheSize];
         return cachedMeasure(cache, pFont, szText, iBoxWidth, [&]()
         {
-            static std::string normalizedScratch;
-            const char* const layoutText = normalizeEraText(szText, normalizedScratch);
+            const char* const layoutText = normalizeEraText(szText);
             // 复用实际拆行算法（原版 LongestWrappedLineWidth 与 fillLinesVector 同规则）
             return measureWrappedLines(font_width{pFont}, def_image_metrics{pFont},
                 gTextColorEnabled, layoutText, iBoxWidth).maxWidth;
@@ -635,8 +657,7 @@ namespace H3FontExtension
         static measureCacheEntry cache[MeasureCacheSize];
         return cachedMeasure(cache, pFont, szText, iBoxWidth, [&]()
         {
-            static std::string normalizedScratch;
-            const char* const layoutText = normalizeEraText(szText, normalizedScratch);
+            const char* const layoutText = normalizeEraText(szText);
             // 复用实际拆行算法（原版 LineLength 与 fillLinesVector 同规则）
             return measureWrappedLines(font_width{pFont}, def_image_metrics{pFont},
                 gTextColorEnabled, layoutText, iBoxWidth).count;
