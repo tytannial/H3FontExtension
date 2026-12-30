@@ -134,6 +134,7 @@ namespace H3FontExtension
         int buffer_height = 0;       ///< 字形缓冲高度
         int required_height = 0;     ///< GDI 兼容行高（ascent + descent，像素）
         bool anti_alias = true;      ///< 是否启用抗锯齿
+        std::vector<uint8_t> texture_buffer; ///< 复用的 alpha 纹理暂存缓冲（避免每字形一次堆分配）
     };
 
     bool dWriteGlyphRasterizer::Initialize(const glyphRasterizerConfig& config)
@@ -255,10 +256,13 @@ namespace H3FontExtension
 
         const size_t channels = clearType ? 3 : 1;
         const size_t textureBytes = static_cast<size_t>(textureWidth) * textureHeight * channels;
-        std::vector<uint8_t> texture(textureBytes);
+        // 复用本后端的纹理缓冲：预渲染/首次显示会连续光栅化大量字形，
+        // 每个字形 new/delete 一次会带来可观的小块堆分配开销
+        if (texture_buffer.size() < textureBytes)
+            texture_buffer.resize(textureBytes);
 
         hr = analysis->CreateAlphaTexture(textureType, &bounds,
-            texture.data(), static_cast<UINT32>(textureBytes));
+            texture_buffer.data(), static_cast<UINT32>(textureBytes));
         if (FAILED(hr))
             return false;
 
@@ -280,13 +284,13 @@ namespace H3FontExtension
                 if (clearType)
                 {
                     // 子像素三通道取最大值作为覆盖度
-                    const uint8_t* px = &texture[(static_cast<size_t>(y) * textureWidth + x) * 3];
+                    const uint8_t* px = &texture_buffer[(static_cast<size_t>(y) * textureWidth + x) * 3];
                     dstRow[dstX] = (px[0] > px[1]) ? ((px[0] > px[2]) ? px[0] : px[2])
                                                    : ((px[1] > px[2]) ? px[1] : px[2]);
                 }
                 else
                 {
-                    dstRow[dstX] = texture[static_cast<size_t>(y) * textureWidth + x];
+                    dstRow[dstX] = texture_buffer[static_cast<size_t>(y) * textureWidth + x];
                 }
             }
         }
