@@ -61,6 +61,14 @@ namespace H3FontExtension
         auto it = gExtFontTable.find(fntName);
         if (it == gExtFontTable.end())
             it = gExtFontTable.find("medfont.fnt");
+        if (it == gExtFontTable.end() && !gExtFontTable.empty())
+        {
+            // 配置未保留 medfont.fnt 时仍不能留下空 ext_data：绘制/测量 Hook
+            // 对空扩展字库直接跳过，文字会整体消失。退而使用任一已加载字库。
+            it = gExtFontTable.begin();
+            logError("字体 %s 无扩展字库配置且无 medfont.fnt 回退，改用 %s 的扩展字库",
+                fntName, it->first.c_str());
+        }
         if (it == gExtFontTable.end())
         {
             // 未命中：显式清空扩展字段（字体经 operator new 分配、原版构造不初始化
