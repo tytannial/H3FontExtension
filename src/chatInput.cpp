@@ -31,7 +31,6 @@ namespace H3FontExtension::chatInput
 
         constexpr uintptr_t kTextEntrySetFocus = 0x5BAF00; // textEntryWidget::SetFocus(bool)
         constexpr uintptr_t kTextEntryOnKeyPress = 0x5BB000; // textEntryWidget::OnKeyPress(message&)
-        constexpr uintptr_t kChatOnEnter = 0x554780;       // CChatEdit::OnEnter（用于识别聊天控件）
         constexpr uintptr_t kStringAssign = 0x404180;      // std::string::assign(const char*, uint32)
         constexpr uintptr_t kFontLineLength = 0x4B5580;    // font::LineLength(const char*, int)
 
@@ -189,7 +188,7 @@ namespace H3FontExtension::chatInput
 
         static bool gInputEnabled = false;
         static bool gHooksInstalled = false;
-        static void* gActiveChat = nullptr;       ///< 当前持有焦点的 CChatEdit*
+        static void* gActiveChat = nullptr;       ///< 当前持有焦点的 textEntryWidget（含 CChatEdit 及其它输入框）
         static std::string gPendingCommit;        ///< 待写入编辑框的 DBCS 字节
         static bool gImeComposing = false;        ///< IME 正在组合
 
@@ -220,9 +219,6 @@ namespace H3FontExtension::chatInput
                 0x55, 0x8B, 0xEC, 0x81, 0xEC, 0x18, 0x07, 0x00, 0x00, 0x53, 0x8B, 0xD9,
                 0x8A, 0x43, 0x6D
             };
-            static constexpr uint8_t kChatOnEnterPrologue[] = {
-                0x56, 0x8B, 0xF1, 0x8B, 0x46, 0x38, 0x85, 0xC0
-            };
             static constexpr uint8_t kStringAssignPrologue[] = {
                 0x55, 0x8B, 0xEC, 0x53, 0x56, 0x8B, 0x75, 0x0C, 0x8B, 0xD9, 0x83, 0xFE,
                 0xFD, 0x76, 0x05
@@ -230,7 +226,6 @@ namespace H3FontExtension::chatInput
 
             return codeMatches(kTextEntrySetFocus, kSetFocusPrologue)
                 && codeMatches(kTextEntryOnKeyPress, kOnKeyPressPrologue)
-                && codeMatches(kChatOnEnter, kChatOnEnterPrologue)
                 && codeMatches(kStringAssign, kStringAssignPrologue);
         }
 
@@ -243,24 +238,19 @@ namespace H3FontExtension::chatInput
         using stringAssignFn = void(__thiscall*)(gameString*, const char*, uint32_t);
         using lineLengthFn = int(__thiscall*)(void*, const char*, int);
 
-        /** @brief 是否为 CChatEdit 派生控件（有独立的 OnEnter 虚表槽） */
-        bool isChatEntry(void* object)
+        /** @brief 是否为可读的 textEntryWidget 对象 */
+        bool isTextEntry(void* object)
         {
             if (!object || ::IsBadReadPtr(object, sizeof(gameTextEntry)))
                 return false;
 
             const auto* entry = static_cast<const gameTextEntry*>(object);
-            if (!entry->vftable || ::IsBadReadPtr(entry->vftable, 0x54))
-                return false;
-
-            const auto* vtable = static_cast<const uint8_t*>(entry->vftable);
-            const uintptr_t onEnter = *reinterpret_cast<const uintptr_t*>(vtable + 0x50);
-            return onEnter == kChatOnEnter;
+            return entry->vftable != nullptr;
         }
 
         bool isFocusedChat(void* object)
         {
-            if (!isChatEntry(object))
+            if (!isTextEntry(object))
                 return false;
             return static_cast<const gameTextEntry*>(object)->focus;
         }
@@ -448,7 +438,7 @@ namespace H3FontExtension::chatInput
         {
             if (state)
             {
-                if (isChatEntry(object))
+                if (isTextEntry(object))
                 {
                     gActiveChat = object;
                     clearPendingInput();
@@ -526,7 +516,7 @@ namespace H3FontExtension::chatInput
             if (!original)
                 return 0;
 
-            if (isChatEntry(object))
+            if (isTextEntry(object))
             {
                 const auto* entry = static_cast<const gameTextEntry*>(object);
                 if (entry->focus)
