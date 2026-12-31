@@ -54,6 +54,12 @@ namespace H3FontExtension
     void installImmediateTextHooks();
 
     /**
+     * @brief 解析 9 个文本 Hook 的地址（硬编码校验，失败时唯一签名扫描）
+     * @return 全部地址可用返回 true；任一失败返回 false，调用方应跳过文本 Hook 安装
+     */
+    bool resolveTextHookAddresses();
+
+    /**
      * @brief 采集 Hook 首字节与 wogcn 对话框宽度补丁快照（Hook 安装后调用一次）
      *
      * 供运行期覆盖检测（detectHookOverwrites）与宽度恢复（restoreDynamicDialogWidth）比对。

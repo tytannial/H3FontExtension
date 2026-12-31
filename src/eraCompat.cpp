@@ -6,6 +6,7 @@
 
 #include "H3FontExtensionInternal.h"
 #include "eraText.h"
+#include "hookResolver.h"
 #include "log.h"
 
 #include <cstdint>
@@ -59,22 +60,32 @@ namespace H3FontExtension
     // Hook 地址快照与覆盖检测
     // ============================================================
 
-    /** @brief 文本/测量 Hook 地址（与 ERA Rainbow 文本 Hook 重叠的地址集合） */
-    constexpr uintptr_t kTextHookAddrs[] = {
-        0x4B51F0, // 文本绘制入口（ERA 不 hook，立即安装）
-        0x4B5500, // 单字符宽度（ERA 不 hook，立即安装）
-        0x4B5530, // 字符串总宽度（ERA 不 hook，立即安装）
-        0x4B5580, // 文本行数（ERA 会覆盖，延迟安装）
-        0x4B5680, // 首行宽度（ERA 会覆盖，延迟安装）
-        0x4B56F0, // 最长行宽度（ERA 会覆盖，延迟安装）
-        0x4B5770, // 最长单词宽度（ERA 会覆盖，延迟安装）
-        0x4B57E0, // 换行后最大宽度（ERA 会覆盖，延迟安装）
-        0x4B58F0, // 文本拆分（ERA 会覆盖，延迟安装）
+    struct textHookSpec
+    {
+        const char* name;
+        uintptr_t preferred; ///< 3.2/HD/HotA 已知地址
+        const char* signature; ///< IDA 风格入口签名（唯一）
     };
-    constexpr std::size_t kNumTextHooks = sizeof(kTextHookAddrs) / sizeof(kTextHookAddrs[0]);
+
+    /** @brief 文本/测量 Hook 地址与签名（与 ERA Rainbow 文本 Hook 重叠的地址集合） */
+    const textHookSpec kTextHookSpecs[] = {
+        { "font::DrawBoundedString", 0x4B51F0, "55 8B EC 83 EC 18 8B 55 ? 53 56 33 F6" }, // 文本绘制入口（ERA 不 hook，立即安装）
+        { "font::GetCharacterWidth", 0x4B5500, "55 8B EC 8B 45 ? 25 FF 00 00 00 83 C0 05" }, // 单字符宽度（ERA 不 hook，立即安装）
+        { "font::get_string_width", 0x4B5530, "55 8B EC 56 8B 75 ? 33 C0 8A 16" }, // 字符串总宽度（ERA 不 hook，立即安装）
+        { "font::LineLength", 0x4B5580, "55 8B EC 83 EC 0C 53 56 8B D9 57 8B 7D ? 83 C9 FF 33 C0 33 F6 F2 AE F7 D1 49 33 FF" }, // 文本行数（ERA 会覆盖，延迟安装）
+        { "font::LineWidth", 0x4B5680, "55 8B EC 53 56 8B D9 57" }, // 首行宽度（ERA 会覆盖，延迟安装）
+        { "font::LongestLineWidth", 0x4B56F0, "55 8B EC 51 53 56 8B D9 57" }, // 最长行宽度（ERA 会覆盖，延迟安装）
+        { "font::longest_word_length", 0x4B5770, "55 8B EC 56 8B 75 ? 33 C0 80 3E 00" }, // 最长单词宽度（ERA 会覆盖，延迟安装）
+        { "font::LongestWrappedLineWidth", 0x4B57E0, "55 8B EC 83 EC 0C 53 56 8B D9 57 8B 7D ? 83 C9 FF 33 C0 33 F6 F2 AE F7 D1 49 89 45" }, // 换行后最大宽度（ERA 会覆盖，延迟安装）
+        { "font::SoD_FillLinesVector", 0x4B58F0, "55 8B EC 6A FF 68 D8 BA 62 00" }, // 文本拆分（ERA 会覆盖，延迟安装）
+    };
+    constexpr std::size_t kNumTextHooks = sizeof(kTextHookSpecs) / sizeof(kTextHookSpecs[0]);
     constexpr std::size_t kImmediateHookCount = 3; // 前 3 个在 init 中立即安装
     constexpr std::size_t kHookSnapshotSize = 5;  // E9 + rel32：比较完整跳转指令而非仅首字节
 
+    /** @brief 运行时解析后的 Hook 地址（全部有效才会安装 Hook） */
+    static uintptr_t gTextHookAddrs[kNumTextHooks] = {};
+    static bool gTextHooksResolved = false;
     static uint8_t gHookSnapshot[kNumTextHooks][kHookSnapshotSize] = {};
     static bool gSnapshotCaptured[kNumTextHooks] = {};
     static bool gConflictReported[kNumTextHooks] = {};
@@ -93,8 +104,8 @@ namespace H3FontExtension
     // 可快照原始指令；运行期发现不符即恢复，宽度重归测量 Hook 动态计算。
 
     /** @brief wogcn 固定对话框宽度的代码位置 */
-    constexpr uintptr_t kDialogWidthAddrs[] = { 0x4F6569, 0x4F6599 };
-    constexpr std::size_t kNumDialogWidthPatches = sizeof(kDialogWidthAddrs) / sizeof(kDialogWidthAddrs[0]);
+    constexpr std::size_t kNumDialogWidthPatches = 2;
+    static uintptr_t gDialogWidthAddrs[kNumDialogWidthPatches] = {};
     constexpr std::size_t kDialogWidthPatchLen = 8; // wogcn 写入 5 字节 mov + 3 字节 nop
 
     static uint8_t gDialogWidthSnapshot[kNumDialogWidthPatches][kDialogWidthPatchLen] = {};
@@ -112,7 +123,7 @@ namespace H3FontExtension
         if (!gSnapshotCaptured[index])
             return false;
 
-        return std::memcmp(reinterpret_cast<const void*>(kTextHookAddrs[index]),
+        return std::memcmp(reinterpret_cast<const void*>(gTextHookAddrs[index]),
             gHookSnapshot[index], kHookSnapshotSize) != 0;
     }
 
@@ -222,7 +233,7 @@ namespace H3FontExtension
 
             gConflictReported[i] = true;
 
-            const uintptr_t addr = kTextHookAddrs[i];
+            const uintptr_t addr = gTextHookAddrs[i];
             const uint8_t now = readCodeByte(addr);
             uintptr_t target = 0;
             if (now == 0xE9)
@@ -251,23 +262,66 @@ namespace H3FontExtension
         }
     }
 
+    bool resolveTextHookAddresses()
+    {
+        if (gTextHooksResolved)
+            return true;
+
+        bool allResolved = true;
+        for (std::size_t i = 0; i < kNumTextHooks; ++i)
+        {
+            gTextHookAddrs[i] = resolveBySignature(kTextHookSpecs[i].name,
+                kTextHookSpecs[i].preferred, kTextHookSpecs[i].signature);
+            if (!gTextHookAddrs[i])
+                allResolved = false;
+        }
+        gTextHooksResolved = allResolved;
+        if (!allResolved)
+            logError("9 个文本 Hook 未全部解析成功，跳过全部字体扩展 Hook 安装");
+        return allResolved;
+    }
+
     void installImmediateTextHooks()
     {
-        gPluginInstance->WriteHiHook(0x4B51F0, SPLICE_, DIRECT_, THISCALL_, H3Font_DrawText);
-        gPluginInstance->WriteHiHook(0x4B5500, SPLICE_, DIRECT_, THISCALL_, H3Font_GetCharacterWidth);
-        gPluginInstance->WriteHiHook(0x4B5530, SPLICE_, DIRECT_, THISCALL_, H3Font_GetStringWidth);
+        if (!gTextHooksResolved || !gPluginInstance)
+            return;
+        gPluginInstance->WriteHiHook(gTextHookAddrs[0], SPLICE_, DIRECT_, THISCALL_, H3Font_DrawText);
+        gPluginInstance->WriteHiHook(gTextHookAddrs[1], SPLICE_, DIRECT_, THISCALL_, H3Font_GetCharacterWidth);
+        gPluginInstance->WriteHiHook(gTextHookAddrs[2], SPLICE_, DIRECT_, THISCALL_, H3Font_GetStringWidth);
     }
 
     /** @brief 采集全部文本 Hook 入口的跳转指令快照 */
     static void captureTextHookSnapshots()
     {
+        if (!gTextHooksResolved)
+            return;
         for (std::size_t i = 0; i < kNumTextHooks; ++i)
         {
             std::memcpy(gHookSnapshot[i],
-                reinterpret_cast<const void*>(kTextHookAddrs[i]),
+                reinterpret_cast<const void*>(gTextHookAddrs[i]),
                 kHookSnapshotSize);
             gSnapshotCaptured[i] = true;
         }
+    }
+
+    /** @brief 由 CalculateNormalDialogSize 函数签名定位两个 wogcn 固定宽度补丁点 */
+    static bool resolveDialogWidthTargets()
+    {
+        const uintptr_t function = resolveBySignature("CalculateNormalDialogSize",
+            0x4F6410, "55 8B EC 83 EC 2C 53 56 57 8B F1");
+        if (!function)
+            return false;
+
+        gDialogWidthAddrs[0] = function + (0x4F6569u - 0x4F6410u);
+        gDialogWidthAddrs[1] = function + (0x4F6599u - 0x4F6410u);
+        // 两处原指令均为 push eax（wogcn 会把这里改成固定宽度）
+        if (*reinterpret_cast<const uint8_t*>(gDialogWidthAddrs[0]) != 0x50
+            || *reinterpret_cast<const uint8_t*>(gDialogWidthAddrs[1]) != 0x50)
+        {
+            logError("对话框宽度补丁点校验失败，跳过 wogcn 宽度恢复");
+            return false;
+        }
+        return true;
     }
 
     void captureEraCompatSnapshots()
@@ -277,29 +331,31 @@ namespace H3FontExtension
 
         // 对话框宽度计算指令快照（wogcn 会固定为 0x180；wogcn 由 ERA 运行期
         // LoadLibrary，晚于本插件 DllMain，此处可确保快照为原始指令）
-        for (std::size_t i = 0; i < kNumDialogWidthPatches; ++i)
+        gDialogWidthSnapshotValid = resolveDialogWidthTargets();
+        for (std::size_t i = 0; gDialogWidthSnapshotValid && i < kNumDialogWidthPatches; ++i)
         {
             std::memcpy(gDialogWidthSnapshot[i],
-                reinterpret_cast<const void*>(kDialogWidthAddrs[i]),
+                reinterpret_cast<const void*>(gDialogWidthAddrs[i]),
                 kDialogWidthPatchLen);
         }
-        gDialogWidthSnapshotValid = true;
     }
 
     /** @brief 写入 6 个测量 Hook（不做重复安装保护） */
     static void writeMeasureHooks()
     {
-        gPluginInstance->WriteHiHook(0x4B5580, SPLICE_, DIRECT_, THISCALL_, H3Font_GetLineCount);
-        gPluginInstance->WriteHiHook(0x4B5680, SPLICE_, DIRECT_, THISCALL_, H3Font_LineWidth);
-        gPluginInstance->WriteHiHook(0x4B56F0, SPLICE_, DIRECT_, THISCALL_, H3Font_GetLineWidth);
-        gPluginInstance->WriteHiHook(0x4B5770, SPLICE_, DIRECT_, THISCALL_, H3Font_GetWordWidth);
-        gPluginInstance->WriteHiHook(0x4B57E0, SPLICE_, DIRECT_, THISCALL_, H3Font_GetLineWrapWidth);
-        gPluginInstance->WriteHiHook(0x4B58F0, SPLICE_, DIRECT_, THISCALL_, H3Font_SplitTextIntoLines);
+        if (!gTextHooksResolved || !gPluginInstance)
+            return;
+        gPluginInstance->WriteHiHook(gTextHookAddrs[3], SPLICE_, DIRECT_, THISCALL_, H3Font_GetLineCount);
+        gPluginInstance->WriteHiHook(gTextHookAddrs[4], SPLICE_, DIRECT_, THISCALL_, H3Font_LineWidth);
+        gPluginInstance->WriteHiHook(gTextHookAddrs[5], SPLICE_, DIRECT_, THISCALL_, H3Font_GetLineWidth);
+        gPluginInstance->WriteHiHook(gTextHookAddrs[6], SPLICE_, DIRECT_, THISCALL_, H3Font_GetWordWidth);
+        gPluginInstance->WriteHiHook(gTextHookAddrs[7], SPLICE_, DIRECT_, THISCALL_, H3Font_GetLineWrapWidth);
+        gPluginInstance->WriteHiHook(gTextHookAddrs[8], SPLICE_, DIRECT_, THISCALL_, H3Font_SplitTextIntoLines);
     }
 
     bool installMeasureHooks()
     {
-        if (gMeasureHooksInstalled)
+        if (gMeasureHooksInstalled || !gTextHooksResolved)
             return false;
         gMeasureHooksInstalled = true;
         writeMeasureHooks();
@@ -333,7 +389,7 @@ namespace H3FontExtension
 
         for (std::size_t i = 0; i < kNumDialogWidthPatches; ++i)
         {
-            const uintptr_t addr = kDialogWidthAddrs[i];
+            const uintptr_t addr = gDialogWidthAddrs[i];
             auto* code = reinterpret_cast<uint8_t*>(addr);
             if (std::memcmp(code, gDialogWidthSnapshot[i], kDialogWidthPatchLen) == 0)
                 continue;

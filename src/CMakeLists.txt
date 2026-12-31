@@ -23,6 +23,8 @@ add_library(H3CN SHARED
     glyphRasterizer.h
     glyphRasterizerDWrite.cpp
     glyphRasterizerGdi.cpp
+    hookResolver.cpp
+    hookResolver.h
     H3FontExtension.cpp
     H3FontExtension.h
     H3FontExtensionInternal.h

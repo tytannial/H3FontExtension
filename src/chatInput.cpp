@@ -9,6 +9,7 @@
 
 #include "H3FontExtensionInternal.h"
 #include "chatInputCore.h"
+#include "hookResolver.h"
 #include "log.h"
 
 #include <Windows.h>
@@ -29,10 +30,9 @@ namespace H3FontExtension::chatInput
         // 目标版本地址（已用 IDB 与入口点共同核对）
         // ============================================================
 
-        constexpr uintptr_t kTextEntrySetFocus = 0x5BAF00; // textEntryWidget::SetFocus(bool)
-        constexpr uintptr_t kTextEntryOnKeyPress = 0x5BB000; // textEntryWidget::OnKeyPress(message&)
-        constexpr uintptr_t kStringAssign = 0x404180;      // std::string::assign(const char*, uint32)
-        constexpr uintptr_t kFontLineLength = 0x4B5580;    // font::LineLength(const char*, int)
+        static uintptr_t gTextEntrySetFocus = 0;   // 运行时解析：textEntryWidget::SetFocus(bool)
+        static uintptr_t gTextEntryOnKeyPress = 0; // 运行时解析：textEntryWidget::OnKeyPress(message&)
+        static uintptr_t gStringAssign = 0;        // 运行时解析：std::string::assign(const char*, uint32)
 
         // ============================================================
         // 游戏对象布局（来自 3.2 IDB 的 textWidget/textEntryWidget）
@@ -202,31 +202,23 @@ namespace H3FontExtension::chatInput
         // 版本入口校验（防止把 Hook 写到其它版本的不同函数上）
         // ============================================================
 
-        template<std::size_t N>
-        bool codeMatches(uintptr_t address, const uint8_t (&expected)[N])
+        /** @brief 解析 3 个编辑 Hook 地址：硬编码校验，失败时唯一签名扫描 */
+        bool resolveEditHookTargets()
         {
-            if (::IsBadReadPtr(reinterpret_cast<const void*>(address), N))
-                return false;
-            return std::memcmp(reinterpret_cast<const void*>(address), expected, N) == 0;
-        }
+            static bool resolved = false;
+            static bool supported = false;
+            if (resolved)
+                return supported;
+            resolved = true;
 
-        bool isSupportedBinary()
-        {
-            static constexpr uint8_t kSetFocusPrologue[] = {
-                0x55, 0x8B, 0xEC, 0x8A, 0x45, 0x08, 0x56, 0x8B, 0xF1, 0x88, 0x46, 0x6D
-            };
-            static constexpr uint8_t kOnKeyPressPrologue[] = {
-                0x55, 0x8B, 0xEC, 0x81, 0xEC, 0x18, 0x07, 0x00, 0x00, 0x53, 0x8B, 0xD9,
-                0x8A, 0x43, 0x6D
-            };
-            static constexpr uint8_t kStringAssignPrologue[] = {
-                0x55, 0x8B, 0xEC, 0x53, 0x56, 0x8B, 0x75, 0x0C, 0x8B, 0xD9, 0x83, 0xFE,
-                0xFD, 0x76, 0x05
-            };
-
-            return codeMatches(kTextEntrySetFocus, kSetFocusPrologue)
-                && codeMatches(kTextEntryOnKeyPress, kOnKeyPressPrologue)
-                && codeMatches(kStringAssign, kStringAssignPrologue);
+            gTextEntrySetFocus = resolveBySignature("textEntryWidget::SetFocus", 0x5BAF00,
+                "55 8B EC 8A 45 ? 56 8B F1 88 46");
+            gTextEntryOnKeyPress = resolveBySignature("textEntryWidget::OnKeyPress", 0x5BB000,
+                "55 8B EC 81 EC 18 07 00 00");
+            gStringAssign = resolveBySignature("std::string::assign", 0x404180,
+                "55 8B EC 53 56 8B 75 ? 8B D9 83 FE FD");
+            supported = gTextEntrySetFocus && gTextEntryOnKeyPress && gStringAssign;
+            return supported;
         }
 
         // ============================================================
@@ -236,7 +228,6 @@ namespace H3FontExtension::chatInput
         using setFocusFn = void(__thiscall*)(void*, bool);
         using onKeyPressFn = int(__thiscall*)(void*, gameMessage*);
         using stringAssignFn = void(__thiscall*)(gameString*, const char*, uint32_t);
-        using lineLengthFn = int(__thiscall*)(void*, const char*, int);
 
         /** @brief 是否为可读的 textEntryWidget 对象 */
         bool isTextEntry(void* object)
@@ -277,7 +268,7 @@ namespace H3FontExtension::chatInput
 
         void setEntryText(gameTextEntry* entry, const std::string& text)
         {
-            const auto assign = reinterpret_cast<stringAssignFn>(kStringAssign);
+            const auto assign = reinterpret_cast<stringAssignFn>(gStringAssign);
             assign(&entry->text, text.c_str(), static_cast<uint32_t>(text.size()));
         }
 
@@ -410,13 +401,13 @@ namespace H3FontExtension::chatInput
             std::size_t cursor = entry->cursorIndex;
 
             const std::size_t maxLength = (entry->bufferSize > 0) ? entry->bufferSize - 1 : 0;
-            const auto lineLength = reinterpret_cast<lineLengthFn>(kFontLineLength);
             const std::function<bool(const std::string&)> fits =
-                [entry, lineLength](const std::string& candidate)
+                [entry](const std::string& candidate)
                 {
                     if (entry->type == 3 || entry->textLines <= 0 || !entry->font)
                         return true;
-                    return lineLength(entry->font, candidate.c_str(), entry->textWidth)
+                    return H3Font_GetLineCount(static_cast<fontExt*>(entry->font), nullptr,
+                        candidate.c_str(), entry->textWidth)
                         <= entry->textLines;
                 };
 
@@ -741,9 +732,9 @@ namespace H3FontExtension::chatInput
         }
         if (!instance)
             return;
-        if (!isSupportedBinary())
+        if (!resolveEditHookTargets())
         {
-            logError("中文聊天输入：当前游戏版本与 3.2 聊天入口不匹配，已跳过（游戏保持原版聊天）");
+            logError("中文聊天输入：文本编辑入口校验/签名定位失败，已跳过（游戏保持原版输入）");
             gInputEnabled = false;
             return;
         }
@@ -755,9 +746,9 @@ namespace H3FontExtension::chatInput
         }
 
         // 包装 SetFocus / OnKeyPress：需要调用原函数，因此用 EXTENDED_。
-        instance->WriteHiHook(kTextEntrySetFocus, SPLICE_, EXTENDED_, THISCALL_,
+        instance->WriteHiHook(gTextEntrySetFocus, SPLICE_, EXTENDED_, THISCALL_,
             textEntrySetFocusHook);
-        instance->WriteHiHook(kTextEntryOnKeyPress, SPLICE_, EXTENDED_, THISCALL_,
+        instance->WriteHiHook(gTextEntryOnKeyPress, SPLICE_, EXTENDED_, THISCALL_,
             textEntryOnKeyPressHook);
         gHooksInstalled = true;
         logInfo("中文聊天输入：编辑 Hook 已安装（IME 提交 + DBCS 整字编辑）");

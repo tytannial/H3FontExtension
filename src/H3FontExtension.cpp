@@ -4,6 +4,7 @@
 #include "config.h"
 #include "defImage.h"
 #include "eraCompat.h"
+#include "hookResolver.h"
 #include "log.h"
 #include "textLayoutCore.h"
 
@@ -263,14 +264,27 @@ namespace H3FontExtension
 
         // ---------- 注册 Hook ----------
 
+        // 先校验硬编码地址；失败时以唯一签名在主模块中定位，仍失败则跳过全部字体 Hook
+        const uintptr_t ddrawInitAddr = resolveBySignature("DDInitGraphics", 0x601AB0,
+            "55 8B EC 83 EC 74 A1");
+        const uintptr_t fontAllocSite = resolveBySignature("font allocation size",
+            0x55B9C0, "53 57 8B CE C7 45 ? ? ? ? ? FF 50 ? 68 60 12 00 00 E8");
+        const uintptr_t fontLoadAddr = resolveBySignature("ResourceManager::GetFont", 0x55BAE0,
+            "55 8B EC 6A FF 68 50 10 63 00");
+        if (!ddrawInitAddr || !fontAllocSite || !fontLoadAddr || !resolveTextHookAddresses())
+        {
+            logError("关键 Hook 地址解析/入口校验失败，跳过全部字体扩展 Hook，游戏维持原版渲染");
+            return true;
+        }
+
         // DDraw 初始化时检测色深模式
-        gPluginInstance->WriteHiHook(0x601AB0, SPLICE_, EXTENDED_, FASTCALL_, Main_DirectDrawInit_Hook);
+        gPluginInstance->WriteHiHook(ddrawInitAddr, SPLICE_, EXTENDED_, FASTCALL_, Main_DirectDrawInit_Hook);
 
-        // 扩展字体内存分配（font → fontExt，+8 字节）
-        gPluginInstance->WriteDword(0x55B9CE + 1, sizeof(fontExt));
+        // 扩展字体内存分配（font → fontExt，+8 字节）：fontAllocSite + 14 为 push imm32，+15 为立即数
+        gPluginInstance->WriteDword(fontAllocSite + 15, sizeof(fontExt));
 
-        // 字体加载后挂载扩展字库（0x55BAE0 为 __fastcall(const char*)：ECX 传字体名）
-        gPluginInstance->WriteHiHook(0x55BAE0, SPLICE_, EXTENDED_, FASTCALL1, H3Font_Load_Hook);
+        // 字体加载后挂载扩展字库（__fastcall(const char*)：ECX 传字体名）
+        gPluginInstance->WriteHiHook(fontLoadAddr, SPLICE_, EXTENDED_, FASTCALL1, H3Font_Load_Hook);
 
         // 文本渲染与布局 Hook：所有环境都按原版时序立即安装。
         // 若 ERA 随后挂载并覆盖测量入口，绘制时检测到后再重装到其 Hook 链外层。
