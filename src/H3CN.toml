@@ -4,7 +4,7 @@
 # 通用配置
 [General]
 TextColor = true # 兼容SoD_SP的彩色字体插件
-DebugLog = false # 绘制诊断日志（排查颜色/标签问题时设为 true，正常游玩保持关闭）
+DebugLog = false # 绘制诊断日志与每秒 DrawText 耗时统计（排查颜色/标签/性能问题时设为 true，正常游玩保持关闭）
 ChatInput = true # 中文聊天输入：在游戏聊天框内使用系统输入法（IME）输入中文/日文/韩文
 
 # 字符集代码页（多字节文本解码）
