@@ -805,6 +805,57 @@ namespace H3FontExtension
     }
 
     /**
+     * @brief DebugLog 开启时的绘制耗时统计（每次 DrawText 计时，约每秒输出一次汇总）
+     *
+     * 默认关闭时构造/析构只各做一次布尔判断，不读计时器、不写日志；
+     * 用于给后续热路径优化提供数据，而不是凭感觉调优。
+     */
+    struct drawProfileScope
+    {
+        LARGE_INTEGER start = {};
+        bool active = false;
+
+        drawProfileScope()
+        {
+            active = gDebugLog;
+            if (active)
+                ::QueryPerformanceCounter(&start);
+        }
+
+        ~drawProfileScope()
+        {
+            if (!active)
+                return;
+
+            LARGE_INTEGER end = {};
+            ::QueryPerformanceCounter(&end);
+            static LARGE_INTEGER frequency = {};
+            if (frequency.QuadPart == 0)
+                ::QueryPerformanceFrequency(&frequency);
+
+            static double accumulatedMs = 0.0;
+            static unsigned int calls = 0;
+            static DWORD lastFlush = ::GetTickCount();
+
+            if (frequency.QuadPart > 0)
+            {
+                accumulatedMs += static_cast<double>(end.QuadPart - start.QuadPart)
+                    * 1000.0 / static_cast<double>(frequency.QuadPart);
+            }
+            ++calls;
+            const DWORD now = ::GetTickCount();
+            if (now - lastFlush >= 1000)
+            {
+                logInfo("绘制耗时统计：%u 次/秒，平均 %.3f ms/次，合计 %.3f ms/秒",
+                    calls, accumulatedMs / calls, accumulatedMs);
+                accumulatedMs = 0.0;
+                calls = 0;
+                lastFlush = now;
+            }
+        }
+    };
+
+    /**
      * @brief 在指定矩形区域内绘制多行文本
      *
      * 完整渲染管线：
@@ -827,6 +878,7 @@ namespace H3FontExtension
         int iX, int iY, int iBoxWidth, int iBoxHeight,
         uint32_t uColorIdx, uint32_t uAlignFlags, int iFontStyle)
     {
+        drawProfileScope profile;
         if (!szText || iBoxWidth == 0 || !pPcx || !pFont->ext_data)
             return;
 
