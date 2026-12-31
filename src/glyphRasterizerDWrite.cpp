@@ -13,6 +13,7 @@
 #include <Windows.h>
 #include <dwrite.h>
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <cstring>
 #include <cwchar>
@@ -96,6 +97,17 @@ namespace H3FontExtension
             float design_units_per_em = 0.0f;
         };
 
+        /** @brief 字形查找结果缓存项（宽度测量与首次渲染共享同一次 DirectWrite 查询） */
+        struct glyphLookup
+        {
+            bool valid = false;
+            bool found = false;
+            wchar_t ch = 0;
+            UINT16 faceIndex = 0;
+            UINT16 glyphIndex = 0;
+            DWRITE_GLYPH_METRICS metrics = {};
+        };
+
     public:
         ~dWriteGlyphRasterizer() override
         {
@@ -133,6 +145,8 @@ namespace H3FontExtension
         IDWriteFactory* factory = nullptr;
         IDWriteFontCollection* collection = nullptr;
         std::vector<faceEntry> faces;  ///< faces[0] 为主字体；其余为回退字体
+        static constexpr std::size_t LookupCacheSize = 512;
+        mutable std::array<glyphLookup, LookupCacheSize> lookup_cache = {};
 
         float font_size = 0.0f;         ///< em 尺寸（像素，按字形高度校准）
         float pixels_per_dip = 1.0f;     ///< DPI 缩放（游戏固定 96 DPI）
@@ -166,6 +180,7 @@ namespace H3FontExtension
         buffer_width = config.buffer_width;
         buffer_height = config.buffer_height;
         anti_alias = config.anti_alias;
+        lookup_cache.fill(glyphLookup{});
 
         // 字号校准：GDI 路径 CreateFont(-height) 的负 lfHeight 指定的是字体 em 高度
         // （字符单元格高度减去内部行距，即 tmHeight - tmInternalLeading），而非
@@ -267,6 +282,20 @@ namespace H3FontExtension
     bool dWriteGlyphRasterizer::FindGlyph(wchar_t ch, std::size_t& faceIndex, UINT16& glyphIndex,
         DWRITE_GLYPH_METRICS& metrics) const
     {
+        glyphLookup& cached = lookup_cache[static_cast<uint16_t>(ch) % LookupCacheSize];
+        if (cached.valid && cached.ch == ch)
+        {
+            if (!cached.found)
+                return false;
+            faceIndex = cached.faceIndex;
+            glyphIndex = cached.glyphIndex;
+            metrics = cached.metrics;
+            return true;
+        }
+
+        cached = glyphLookup{};
+        cached.valid = true;
+        cached.ch = ch;
         const UINT32 codePoint = static_cast<UINT32>(static_cast<uint16_t>(ch));
         for (std::size_t i = 0; i < faces.size(); ++i)
         {
@@ -284,6 +313,10 @@ namespace H3FontExtension
             faceIndex = i;
             glyphIndex = candidateIndex;
             metrics = candidateMetrics;
+            cached.found = true;
+            cached.faceIndex = static_cast<UINT16>(i);
+            cached.glyphIndex = candidateIndex;
+            cached.metrics = candidateMetrics;
             return true;
         }
         return false;
