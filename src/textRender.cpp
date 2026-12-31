@@ -488,6 +488,25 @@ namespace H3FontExtension
         }
     }
 
+    /** @brief 读取 clean text 中 pos 处的可见字符，并返回下一个字符的字节偏移 */
+    static wchar_t decodeVisibleChar(const std::string& text, std::size_t pos, std::size_t& next)
+    {
+        const uint8_t code = static_cast<uint8_t>(text[pos]);
+        if (isSingleByte(code))
+        {
+            next = pos + 1;
+            return extFont::SingleByteToWchar(code);
+        }
+        if (pos + 1 < text.size()
+            && isDBCSLeadByte(code, static_cast<uint8_t>(text[pos + 1])))
+        {
+            next = pos + 2;
+            return extFont::DBCSToWchar(code, static_cast<uint8_t>(text[pos + 1]));
+        }
+        next = pos + 1;
+        return extFont::SingleByteToWchar(code);
+    }
+
     /**
      * @brief 逐行绘制预处理后的文本（含颜色切换与水平对齐）
      *
@@ -513,6 +532,8 @@ namespace H3FontExtension
         auto* extFont = pFont->ext_data;
         const int lineCount = static_cast<int>(textLines.size());
         const int bottomBound = iY + iBoxHeight;
+        const int rightBound = iX + iBoxWidth;
+        const int nbsp = nbspWidth(*pFont);
         // 原版位图 ASCII 位置：行内居中 + 原版基线偏移（对应原版 DrawStringExecute 的 y + fr.baseyoffset）
         const int asciiShift = (fontHeight - pFont->ori_height) / 2 + pFont->fr.baseyoffset;
 
@@ -527,17 +548,60 @@ namespace H3FontExtension
             if (lineRelY != 0 && lineRelY + fontHeight > iBoxHeight)
                 break;
 
+            // 原版 DrawBoundedString 的行宽会补上首字符负 abcA、末字符负 abcC 的外伸部分；
+            // 水平对齐使用补正后的宽度，绘制起点再按首字符负 abcA 回移，使墨迹与行起点对齐
+            int displayWidth = line.line_width;
+            int firstPenShift = 0;
+            const bool startsWithImage = !line.images.empty() && line.images.front().bytePos == 0;
+            const bool endsWithImage = !line.images.empty() && line.images.back().bytePos == line.text.size();
+            if (!line.text.empty())
+            {
+                if (!startsWithImage)
+                {
+                    std::size_t next = 0;
+                    const wchar_t first = decodeVisibleChar(line.text, 0, next);
+                    if (extFont->UsesOriginalAscii(first) && pFont->Data)
+                    {
+                        const int a = pFont->fr.abc[static_cast<uint8_t>(first)].abcA;
+                        if (a < 0)
+                        {
+                            displayWidth -= a;
+                            firstPenShift = -a;
+                        }
+                    }
+                }
+                if (!endsWithImage)
+                {
+                    std::size_t lastStart = line.text.size() - 1;
+                    if (lastStart > 0)
+                    {
+                        const uint8_t c = static_cast<uint8_t>(line.text[lastStart]);
+                        if (!isSingleByte(c)
+                            && isDBCSLeadByte(static_cast<uint8_t>(line.text[lastStart - 1]), c))
+                            --lastStart;
+                    }
+                    std::size_t next = 0;
+                    const wchar_t last = decodeVisibleChar(line.text, lastStart, next);
+                    if (extFont->UsesOriginalAscii(last) && pFont->Data)
+                    {
+                        const int cc = pFont->fr.abc[static_cast<uint8_t>(last)].abcC;
+                        if (cc < 0)
+                            displayWidth -= cc;
+                    }
+                }
+            }
+
             // 水平对齐：文本内 align 标签（ERA EML）优先于游戏传入的对齐参数
             const uint32_t lineAlign = (line.align >= 0)
                 ? static_cast<uint32_t>(line.align) : uAlignFlags;
             int startX = 0;
             switch (lineAlign)
             {
-            case font::CENTER_JUSTIFIED: startX = (iBoxWidth - line.line_width) / 2; break; // 居中
-            case font::RIGHT_JUSTIFIED:  startX = iBoxWidth - line.line_width;        break; // 右对齐
+            case font::CENTER_JUSTIFIED: startX = (iBoxWidth - displayWidth) / 2; break; // 居中
+            case font::RIGHT_JUSTIFIED:  startX = iBoxWidth - displayWidth;        break; // 右对齐
             }
 
-            int curX = iX + startX;
+            int curX = iX + startX + firstPenShift;
             const char* const textData = line.text.data();
             const char* p = textData;
             const char* const end = p + line.text.size();
@@ -562,8 +626,28 @@ namespace H3FontExtension
                 return extFont->UsesOriginalAscii(wch) ? asciiLineY : gdiLineY;
             };
 
+            // 文本框垂直边界：字形整体在框外时不绘制（对应原版 DrawStringExecute 的
+            // y < clipY / y + height > clipY + clipHeight 两个判断）
+            auto fitsVertically = [&](wchar_t wch, int top) -> bool
+            {
+                const bool originalAscii = extFont->UsesOriginalAscii(wch) && pFont->Data;
+                const int glyphHeight = originalAscii ? pFont->ori_height : extFont->EffectiveHeight();
+                return top >= iY && top + glyphHeight <= bottomBound;
+            };
+
+            // 文本左边界：原版会跳过 x + abcA < clipX 的前导字符；
+            // 系统字体没有 .fnt bearing，按左边缘 0 处理
+            auto fitsHorizontallyFromLeft = [&](wchar_t wch, int x) -> bool
+            {
+                int bearing = 0;
+                if (extFont->UsesOriginalAscii(wch) && pFont->Data)
+                    bearing = pFont->fr.abc[static_cast<uint8_t>(wch)].abcA;
+                return x + bearing >= iX;
+            };
+
             // 可见字符序号仅用于索引 advances；光标位置按原始字节计数
             int charIdx = 0;
+            bool clippedAtRight = false;
 
             while (p < end)
             {
@@ -580,10 +664,25 @@ namespace H3FontExtension
                 while (imageIdx < imageCount && line.images[imageIdx].bytePos == byte_pos)
                 {
                     const imageAnchor& img = line.images[imageIdx];
+                    // 原版以 NBSP 占位字符做右边界判断：首个占位字符放不下就停止本行
+                    if (curX + nbsp > rightBound)
+                    {
+                        clippedAtRight = true;
+                        break;
+                    }
                     drawImageAnchor(img, pPcx, curX, lineY, fontHeight, bottomBound);
                     curX += img.width;
                     ++imageIdx;
+                    // 图片以一串 NBSP 占位：占位总宽越过右边界时，原版会在后续
+                    // 占位字符处 break，行尾光标/后续图片不再绘制
+                    if (curX > rightBound)
+                    {
+                        clippedAtRight = true;
+                        break;
+                    }
                 }
+                if (clippedAtRight)
+                    break;
 
                 const uint8_t code = static_cast<uint8_t>(*p);
                 // 原版 DrawStringExecute 的 cursorPos/colora 按输入字节计数
@@ -594,11 +693,20 @@ namespace H3FontExtension
                 if (isSingleByte(code))
                 {
                     const wchar_t wch = extFont::SingleByteToWchar(code);
-                    drawLineChar<Is32>(pFont, pPcx, line, charIdx, wch,
-                        curX, glyphY(wch), curColor, shadowColor, curAlpha);
-                    if (cursorPos == cursorBytePos)
+                    const int advance = line.advances[charIdx];
+                    if (curX + advance > rightBound)
+                    {
+                        clippedAtRight = true;
+                        break;
+                    }
+                    const int y = glyphY(wch);
+                    if (fitsVertically(wch, y) && fitsHorizontallyFromLeft(wch, curX))
+                        drawLineChar<Is32>(pFont, pPcx, line, charIdx, wch,
+                            curX, y, curColor, shadowColor, curAlpha);
+                    if (cursorPos == cursorBytePos
+                        && fitsVertically(L'_', glyphY(L'_')))
                         drawChar<Is32>(pFont, pPcx, L'_', curX, glyphY(L'_'), default_color, shadowColor);
-                    curX += line.advances[charIdx]; // 布局阶段预计算，绘制期零测量
+                    curX += advance; // 布局阶段预计算，绘制期零测量
                     ++p;
                     ++charIdx;
                 }
@@ -608,11 +716,20 @@ namespace H3FontExtension
                     if (isDBCSLeadByte(code, nextCode))
                     {
                         const wchar_t wch = extFont::DBCSToWchar(code, nextCode);
-                        drawLineChar<Is32>(pFont, pPcx, line, charIdx, wch,
-                            curX, glyphY(wch), curColor, shadowColor, curAlpha);
-                        if (cursorPos == cursorBytePos)
+                        const int advance = line.advances[charIdx];
+                        if (curX + advance > rightBound)
+                        {
+                            clippedAtRight = true;
+                            break;
+                        }
+                        const int y = glyphY(wch);
+                        if (fitsVertically(wch, y) && fitsHorizontallyFromLeft(wch, curX))
+                            drawLineChar<Is32>(pFont, pPcx, line, charIdx, wch,
+                                curX, y, curColor, shadowColor, curAlpha);
+                        if (cursorPos == cursorBytePos
+                            && fitsVertically(L'_', glyphY(L'_')))
                             drawChar<Is32>(pFont, pPcx, L'_', curX, glyphY(L'_'), default_color, shadowColor);
-                        curX += line.advances[charIdx]; // 布局阶段预计算，绘制期零测量
+                        curX += advance; // 布局阶段预计算，绘制期零测量
                         p += 2;
                         ++charIdx;
                     }
@@ -620,28 +737,55 @@ namespace H3FontExtension
                     {
                         // 无效双字节，当单字节处理
                         const wchar_t wch = extFont::SingleByteToWchar(code);
-                        drawLineChar<Is32>(pFont, pPcx, line, charIdx, wch,
-                            curX, glyphY(wch), curColor, shadowColor, curAlpha);
-                        if (cursorPos == cursorBytePos)
+                        const int advance = line.advances[charIdx];
+                        if (curX + advance > rightBound)
+                        {
+                            clippedAtRight = true;
+                            break;
+                        }
+                        const int y = glyphY(wch);
+                        if (fitsVertically(wch, y) && fitsHorizontallyFromLeft(wch, curX))
+                            drawLineChar<Is32>(pFont, pPcx, line, charIdx, wch,
+                                curX, y, curColor, shadowColor, curAlpha);
+                        if (cursorPos == cursorBytePos
+                            && fitsVertically(L'_', glyphY(L'_')))
                             drawChar<Is32>(pFont, pPcx, L'_', curX, glyphY(L'_'), default_color, shadowColor);
-                        curX += line.advances[charIdx]; // 布局阶段预计算，绘制期零测量
+                        curX += advance; // 布局阶段预计算，绘制期零测量
                         ++p;
                         ++charIdx;
                     }
                 }
             }
 
+            // 原版遇到右边界会 break 出整行绘制（含行尾光标/图片）；
+            // 继续尝试绘制只会把被裁剪内容画到框外
+            if (clippedAtRight)
+                continue;
+
             // 行尾图片锚点（bytePos == clean text 长度）
             while (imageIdx < imageCount)
             {
                 const imageAnchor& img = line.images[imageIdx];
+                if (curX + nbsp > rightBound)
+                {
+                    clippedAtRight = true;
+                    break;
+                }
                 drawImageAnchor(img, pPcx, curX, lineY, fontHeight, bottomBound);
                 curX += img.width;
                 ++imageIdx;
+                if (curX > rightBound)
+                {
+                    clippedAtRight = true;
+                    break;
+                }
             }
+            if (clippedAtRight)
+                continue;
 
             // 行尾光标（cursorPos 等于本行可见字符数）
-            if (cursorPos != -1 && cursorPos == static_cast<int>(line.text.size()))
+            if (cursorPos != -1 && cursorPos == static_cast<int>(line.text.size())
+                && fitsVertically(L'_', glyphY(L'_')))
                 drawChar<Is32>(pFont, pPcx, L'_', curX, glyphY(L'_'), curColor, shadowColor, curAlpha);
         }
     }
