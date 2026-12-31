@@ -29,6 +29,7 @@ namespace H3FontExtension
         bool drawShadow = true;      ///< 是否绘制阴影
         bool originalAscii = true;   ///< ASCII 是否使用原版 .fnt 位图
         bool preloadCommon = false;  ///< 是否预渲染常用字符
+        std::vector<std::string> fallbackFonts; ///< 主字体缺字时依次尝试的回退字体
     };
 
     /** @brief 插件运行时配置（H3CN.toml） */

@@ -3,6 +3,7 @@
 #include <cstdint>
 #include <memory>
 #include <string>
+#include <vector>
 
 namespace H3FontExtension
 {
@@ -20,6 +21,8 @@ namespace H3FontExtension
         int  margin_bottom = 0;          ///< 底部额外扩展（像素）
         int  buffer_width = 0;           ///< 字形缓冲宽度（含左右边距）
         int  buffer_height = 0;          ///< 字形缓冲高度（含自动行高与底部扩展）
+        /// 主字体缺字时依次尝试的回退字体（UTF-8 字体名；空列表 = 不回退）
+        std::vector<std::string> fallback_fonts;
     };
 
     /**

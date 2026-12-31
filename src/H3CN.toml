@@ -43,6 +43,10 @@ BoxWidthMax    = -1     # 用于限制最大弹出提示框宽度(大于256生�
 #   false = 全部字符（包括 ASCII）都用 ExtFont 指定的系统字体渲染
 # PreloadCommon: 是否预渲染当前字符集（CodePage）的常用字符（默认 false）
 #   开启可消除首次显示中文的逐字渲染停顿，代价是字体加载耗时与内存占用增加
+# FallbackFonts: 主字体缺字时依次尝试的回退字体列表（UTF-8 字体名，可写英文名或本地化名）
+#   未配置时默认 ["Microsoft YaHei", "Microsoft JhengHei", "MS Gothic", "Malgun Gothic",
+#                  "MingLiU", "SimSun", "Arial Unicode MS"]
+#   显式配置空数组 [] 表示关闭回退；回退字体只在主字体缺该字符时参与字形渲染与宽度测量
 
 [[Fonts]]
 Name = "tiny.fnt"

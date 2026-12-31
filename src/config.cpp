@@ -19,6 +19,21 @@ namespace H3FontExtension
     {
         /** @brief 字形边长上限（防异常配置撑爆字形池） */
         constexpr int MaxGlyphSize = 64;
+
+        /** @brief 未配置 FallbackFonts 时的默认回退链（覆盖简繁中文/日文/韩文） */
+        const std::vector<std::string>& defaultFallbackFonts()
+        {
+            static const std::vector<std::string> fonts = {
+                "Microsoft YaHei",
+                "Microsoft JhengHei",
+                "MS Gothic",
+                "Malgun Gothic",
+                "MingLiU",
+                "SimSun",
+                "Arial Unicode MS",
+            };
+            return fonts;
+        }
     }
 
     pluginConfig loadPluginConfig(const wchar_t* path)
@@ -67,6 +82,18 @@ namespace H3FontExtension
                     font.drawShadow = (*fontCfg)["DrawShadow"].value_or(true);
                     font.originalAscii = (*fontCfg)["OriginalAscii"].value_or(true);
                     font.preloadCommon = (*fontCfg)["PreloadCommon"].value_or(false);
+
+                    // 缺字回退链：未配置时使用默认列表；显式配置空数组表示关闭回退
+                    font.fallbackFonts = defaultFallbackFonts();
+                    if (const auto* fallbackArray = (*fontCfg)["FallbackFonts"].as_array())
+                    {
+                        font.fallbackFonts.clear();
+                        for (const auto& fallbackItem : *fallbackArray)
+                        {
+                            if (const auto fallback = fallbackItem.value<std::string>())
+                                font.fallbackFonts.push_back(*fallback);
+                        }
+                    }
                     cfg.fonts.push_back(std::move(font));
                 }
             }

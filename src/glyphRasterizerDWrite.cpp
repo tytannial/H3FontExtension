@@ -12,6 +12,7 @@
 
 #include <Windows.h>
 #include <dwrite.h>
+#include <algorithm>
 #include <cmath>
 #include <cstring>
 #include <cwchar>
@@ -88,15 +89,21 @@ namespace H3FontExtension
     /** @brief DirectWrite 字形光栅化后端 */
     class dWriteGlyphRasterizer final : public iGlyphRasterizer
     {
+        /** @brief 一个已解析的字体面（主字体在前，回退字体依次在后） */
+        struct faceEntry
+        {
+            IDWriteFontFace* face = nullptr;
+            float design_units_per_em = 0.0f;
+        };
+
     public:
         ~dWriteGlyphRasterizer() override
         {
-            if (font_face)
-                font_face->Release();
-            if (font)
-                font->Release();
-            if (family)
-                family->Release();
+            for (faceEntry& entry : faces)
+            {
+                if (entry.face)
+                    entry.face->Release();
+            }
             if (collection)
                 collection->Release();
             if (factory)
@@ -109,23 +116,25 @@ namespace H3FontExtension
         int GetRequiredHeight() const override { return required_height; }
 
     private:
-        /** @brief 从系统字体集合解析字体面（失败回退宋体） */
-        bool ResolveFontFace(const char* fontName, bool bold);
+        /** @brief 按家族索引创建字体面（指定粗细）并加入候选列表 */
+        bool AddFaceByIndex(UINT32 familyIndex, bool bold);
 
-        /** @brief 查询字形索引与 GDI 兼容度量 */
-        bool GetGlyphIndex(wchar_t ch, UINT16& glyphIndex, DWRITE_GLYPH_METRICS& metrics) const;
+        /** @brief 依次在主字体/回退字体中查找字符，返回首个含该字形的字体面与度量 */
+        bool FindGlyph(wchar_t ch, std::size_t& faceIndex, UINT16& glyphIndex,
+            DWRITE_GLYPH_METRICS& metrics) const;
+
+        /** @brief 用已选定的字体面与字形度量渲染 alpha 掩膜 */
+        bool RenderGlyphWithMetrics(const faceEntry& entry, UINT16 glyphIndex,
+            const DWRITE_GLYPH_METRICS& metrics, uint8_t* outAlpha);
 
         /** @brief 渲染字形 alpha 纹理到覆盖度缓冲；子像素/灰度由 anti_alias 决定 */
         bool RenderGlyphTexture(IDWriteGlyphRunAnalysis* analysis, bool clearType, uint8_t* outAlpha);
 
         IDWriteFactory* factory = nullptr;
         IDWriteFontCollection* collection = nullptr;
-        IDWriteFontFamily* family = nullptr;
-        IDWriteFont* font = nullptr;
-        IDWriteFontFace* font_face = nullptr;
+        std::vector<faceEntry> faces;  ///< faces[0] 为主字体；其余为回退字体
 
         float font_size = 0.0f;         ///< em 尺寸（像素，按字形高度校准）
-        float design_units_per_em = 0.0f; ///< 字体设计单位/em（度量缩放基准）
         float pixels_per_dip = 1.0f;     ///< DPI 缩放（游戏固定 96 DPI）
         float ascent = 0.0f;           ///< 基线相对缓冲顶部的像素距离
         int margin_left = 0;         ///< 左边距（glyph run 原点 X）
@@ -152,26 +161,37 @@ namespace H3FontExtension
         if (FAILED(hr) || !collection)
             return false;
 
-        if (!ResolveFontFace(config.font_name, config.bold))
-            return false;
+        margin_left = config.margin_left;
+        margin_right = config.margin_right;
+        buffer_width = config.buffer_width;
+        buffer_height = config.buffer_height;
+        anti_alias = config.anti_alias;
 
         // 字号校准：GDI 路径 CreateFont(-height) 的负 lfHeight 指定的是字体 em 高度
         // （字符单元格高度减去内部行距，即 tmHeight - tmInternalLeading），而非
         // ascent + descent。宋体等传统中文字体的二者恰好相等，但微软雅黑等字体的
         // ascent + descent 大于 em：若据此缩小字号，渲染结果会明显小于 GDI。
         // 因此这里直接以像素高度作为 em 尺寸（pixels_per_dip = 1 时 1 DIP = 1 像素）。
-        DWRITE_FONT_METRICS design = {};
-        font_face->GetMetrics(&design);
-        design_units_per_em = static_cast<float>(design.designUnitsPerEm);
-        if (design_units_per_em <= 0.0f)
-            return false;
         font_size = static_cast<float>(config.height_px) / pixels_per_dip;
+
+        // 解析主字体；配置的字体名无效时回退宋体
+        std::wstring primaryName;
+        UINT32 primaryIndex = 0;
+        if (!utf8ToWideString(config.font_name, primaryName)
+            || !findFontFamilyIndex(collection, primaryName.c_str(), primaryIndex))
+        {
+            primaryName = L"SimSun";
+            if (!findFontFamilyIndex(collection, primaryName.c_str(), primaryIndex))
+                return false;
+        }
+        if (!AddFaceByIndex(primaryIndex, config.bold))
+            return false;
 
         // GDI 兼容度量返回设计单位，换算为像素（缩放因子 = fontSize / designUnitsPerEm）；
         // ascent 为基线相对字符单元格顶部的像素距离
-        const float toPixels = font_size / design_units_per_em;
+        const float toPixels = font_size / faces.front().design_units_per_em;
         DWRITE_FONT_METRICS gdi = {};
-        hr = font_face->GetGdiCompatibleMetrics(font_size, pixels_per_dip, nullptr, &gdi);
+        hr = faces.front().face->GetGdiCompatibleMetrics(font_size, pixels_per_dip, nullptr, &gdi);
         if (FAILED(hr))
             return false;
         ascent = static_cast<float>(gdi.ascent) * toPixels;
@@ -184,57 +204,89 @@ namespace H3FontExtension
             static_cast<float>(gdi.descent) * toPixels + 0.5f));
         required_height = ascentPx + descentPx;
 
-        margin_left = config.margin_left;
-        margin_right = config.margin_right;
-        buffer_width = config.buffer_width;
-        buffer_height = config.buffer_height;
-        anti_alias = config.anti_alias;
+        // 回退字体链：按配置顺序解析可用家族并加入候选列表；忽略不存在/重复的家族
+        std::vector<UINT32> seenFamilies;
+        seenFamilies.push_back(primaryIndex);
+        for (const std::string& fallback : config.fallback_fonts)
+        {
+            if (fallback.empty())
+                continue;
+            std::wstring wideName;
+            if (!utf8ToWideString(fallback.c_str(), wideName))
+                continue;
+            UINT32 familyIndex = 0;
+            if (!findFontFamilyIndex(collection, wideName.c_str(), familyIndex))
+                continue;
+            if (std::find(seenFamilies.begin(), seenFamilies.end(), familyIndex) != seenFamilies.end())
+                continue;
+            if (AddFaceByIndex(familyIndex, config.bold))
+                seenFamilies.push_back(familyIndex);
+        }
         return true;
     }
 
-    bool dWriteGlyphRasterizer::ResolveFontFace(const char* fontName, bool bold)
+    bool dWriteGlyphRasterizer::AddFaceByIndex(UINT32 familyIndex, bool bold)
     {
-        // H3CN.toml 是 UTF-8：ExtFont 可能是英文名，也可能是本地化中文名。
-        // 不能按 CP_ACP 解码（中文系统上是 GBK），否则中文字体名会变成乱码。
-        std::wstring wideName;
-        if (!utf8ToWideString(fontName, wideName))
-            wideName = L"SimSun";
-
-        UINT32 index = 0;
-        if (!findFontFamilyIndex(collection, wideName.c_str(), index))
-        {
-            // 回退宋体
-            index = 0;
-            if (!findFontFamilyIndex(collection, L"SimSun", index))
-                return false;
-        }
-
-        HRESULT hr = collection->GetFontFamily(index, &family);
+        IDWriteFontFamily* family = nullptr;
+        HRESULT hr = collection->GetFontFamily(familyIndex, &family);
         if (FAILED(hr) || !family)
             return false;
 
+        IDWriteFont* font = nullptr;
         const DWRITE_FONT_WEIGHT weight = bold ? DWRITE_FONT_WEIGHT_BOLD : DWRITE_FONT_WEIGHT_NORMAL;
         hr = family->GetFirstMatchingFont(weight, DWRITE_FONT_STRETCH_NORMAL,
             DWRITE_FONT_STYLE_NORMAL, &font);
-        if (FAILED(hr) || !font)
-            return false;
-
-        hr = font->CreateFontFace(&font_face);
-        return SUCCEEDED(hr) && font_face != nullptr;
+        if (SUCCEEDED(hr) && font)
+        {
+            IDWriteFontFace* face = nullptr;
+            hr = font->CreateFontFace(&face);
+            if (SUCCEEDED(hr) && face)
+            {
+                DWRITE_FONT_METRICS design = {};
+                face->GetMetrics(&design);
+                if (design.designUnitsPerEm > 0)
+                {
+                    faceEntry entry;
+                    entry.face = face;
+                    entry.design_units_per_em = static_cast<float>(design.designUnitsPerEm);
+                    faces.push_back(entry);
+                    font->Release();
+                    family->Release();
+                    return true;
+                }
+                face->Release();
+            }
+        }
+        if (font)
+            font->Release();
+        if (family)
+            family->Release();
+        return false;
     }
 
-    bool dWriteGlyphRasterizer::GetGlyphIndex(wchar_t ch, UINT16& glyphIndex,
+    bool dWriteGlyphRasterizer::FindGlyph(wchar_t ch, std::size_t& faceIndex, UINT16& glyphIndex,
         DWRITE_GLYPH_METRICS& metrics) const
     {
         const UINT32 codePoint = static_cast<UINT32>(static_cast<uint16_t>(ch));
-        glyphIndex = 0;
-        HRESULT hr = font_face->GetGlyphIndices(&codePoint, 1, &glyphIndex);
-        if (FAILED(hr) || glyphIndex == 0)
-            return false;
+        for (std::size_t i = 0; i < faces.size(); ++i)
+        {
+            const faceEntry& entry = faces[i];
+            UINT16 candidateIndex = 0;
+            if (FAILED(entry.face->GetGlyphIndices(&codePoint, 1, &candidateIndex))
+                || candidateIndex == 0)
+                continue;
 
-        hr = font_face->GetGdiCompatibleGlyphMetrics(font_size, pixels_per_dip, nullptr, FALSE,
-            &glyphIndex, 1, &metrics, FALSE);
-        return SUCCEEDED(hr);
+            DWRITE_GLYPH_METRICS candidateMetrics = {};
+            if (FAILED(entry.face->GetGdiCompatibleGlyphMetrics(font_size, pixels_per_dip, nullptr, FALSE,
+                &candidateIndex, 1, &candidateMetrics, FALSE)))
+                continue;
+
+            faceIndex = i;
+            glyphIndex = candidateIndex;
+            metrics = candidateMetrics;
+            return true;
+        }
+        return false;
     }
 
     bool dWriteGlyphRasterizer::RenderGlyphTexture(IDWriteGlyphRunAnalysis* analysis,
@@ -297,27 +349,14 @@ namespace H3FontExtension
         return true;
     }
 
-    bool dWriteGlyphRasterizer::RenderGlyph(wchar_t ch, uint8_t* outAlpha)
+    bool dWriteGlyphRasterizer::RenderGlyphWithMetrics(const faceEntry& entry, UINT16 glyphIndex,
+        const DWRITE_GLYPH_METRICS& metrics, uint8_t* outAlpha)
     {
-        if (!outAlpha || buffer_width <= 0 || buffer_height <= 0)
-            return false;
-
-        // 接口约定：无论成功与否都先清零输出缓冲。
-        // （字体缺字形 / 分析对象创建失败时提前返回，调用方仍可能读取该缓冲）
-        ::memset(outAlpha, 0, static_cast<size_t>(buffer_width) * buffer_height);
-        if (!font_face || !factory)
-            return false;
-
-        UINT16 glyphIndex = 0;
-        DWRITE_GLYPH_METRICS metrics = {};
-        if (!GetGlyphIndex(ch, glyphIndex, metrics))
-            return false;
-
-        const float toPixels = font_size / design_units_per_em;
+        const float toPixels = font_size / entry.design_units_per_em;
         const FLOAT advance = static_cast<FLOAT>(metrics.advanceWidth) * toPixels;
         const DWRITE_GLYPH_OFFSET offset = { 0.0f, 0.0f };
         DWRITE_GLYPH_RUN run = {};
-        run.fontFace = font_face;
+        run.fontFace = entry.face;
         run.fontEmSize = font_size;
         run.glyphCount = 1;
         run.glyphIndices = &glyphIndex;
@@ -343,15 +382,37 @@ namespace H3FontExtension
         return ok;
     }
 
-    int dWriteGlyphRasterizer::GetAdvanceWidth(wchar_t ch)
+    bool dWriteGlyphRasterizer::RenderGlyph(wchar_t ch, uint8_t* outAlpha)
     {
+        if (!outAlpha || buffer_width <= 0 || buffer_height <= 0)
+            return false;
+
+        // 接口约定：无论成功与否都先清零输出缓冲。
+        // （字体缺字形 / 分析对象创建失败时提前返回，调用方仍可能读取该缓冲）
+        ::memset(outAlpha, 0, static_cast<size_t>(buffer_width) * buffer_height);
+        if (faces.empty() || !factory)
+            return false;
+
+        std::size_t faceIndex = 0;
         UINT16 glyphIndex = 0;
         DWRITE_GLYPH_METRICS metrics = {};
-        if (!GetGlyphIndex(ch, glyphIndex, metrics))
+        if (!FindGlyph(ch, faceIndex, glyphIndex, metrics))
+            return false;
+
+        return RenderGlyphWithMetrics(faces[faceIndex], glyphIndex, metrics, outAlpha);
+    }
+
+    int dWriteGlyphRasterizer::GetAdvanceWidth(wchar_t ch)
+    {
+        std::size_t faceIndex = 0;
+        UINT16 glyphIndex = 0;
+        DWRITE_GLYPH_METRICS metrics = {};
+        if (!FindGlyph(ch, faceIndex, glyphIndex, metrics))
             return buffer_width; // 回退：无字形时使用缓冲宽度
 
         // GDI 兼容度量返回设计单位，换算为像素后四舍五入
-        const float advance = static_cast<FLOAT>(metrics.advanceWidth) * (font_size / design_units_per_em);
+        const float advance = static_cast<FLOAT>(metrics.advanceWidth)
+            * (font_size / faces[faceIndex].design_units_per_em);
         return static_cast<int>(advance + 0.5f) + margin_left + margin_right;
     }
 

@@ -90,10 +90,12 @@ namespace H3FontExtension
          * @param bDrawShadow   是否绘制阴影
          * @param bOriginalAscii ASCII 字符是否使用原版 .fnt 位图字体
          * @param bPreloadCommon 是否预渲染当前代码页常用字符（默认关闭）
+         * @param fallbackFonts 主字体缺字时依次尝试的回退字体（UTF-8）
          */
         extFont(const char* lpFileName, int iHeight, int iWidth, bool bBold, bool bAntiAlias,
             int iMarginLeft, int iMarginRight, int iMarginBottom, int iLineSpacing, bool bDrawShadow,
-            bool bOriginalAscii, bool bPreloadCommon = false);
+            bool bOriginalAscii, bool bPreloadCommon = false,
+            const std::vector<std::string>& fallbackFonts = {});
 
         ~extFont() = default;
 
@@ -112,7 +114,8 @@ namespace H3FontExtension
          */
         bool Load(const char* fontName, int iHeight, int iWidth, bool bBold, bool bAntiAlias,
             int iMarginLeft, int iMarginRight, int iMarginBottom, int iLineSpacing, bool bDrawShadow,
-            bool bOriginalAscii, bool bPreloadCommon = false);
+            bool bOriginalAscii, bool bPreloadCommon = false,
+            const std::vector<std::string>& fallbackFonts = {});
 
         /**
          * @brief DBCS 双字节 → wchar_t 转换（查全局转换表）

@@ -176,16 +176,16 @@ namespace H3FontExtension
 
     extFont::extFont(const char* lpFileName, int iHeight, int iWidth, bool bBold, bool bAntiAlias,
         int iMarginLeft, int iMarginRight, int iMarginBottom, int iLineSpacing, bool bDrawShadow,
-        bool bOriginalAscii, bool bPreloadCommon)
+        bool bOriginalAscii, bool bPreloadCommon, const std::vector<std::string>& fallbackFonts)
     {
         Load(lpFileName, iHeight, iWidth, bBold, bAntiAlias,
             iMarginLeft, iMarginRight, iMarginBottom, iLineSpacing, bDrawShadow, bOriginalAscii,
-            bPreloadCommon);
+            bPreloadCommon, fallbackFonts);
     }
 
     bool extFont::Load(const char* fontName, int iHeight, int iWidth, bool bBold, bool bAntiAlias,
         int iMarginLeft, int iMarginRight, int iMarginBottom, int iLineSpacing, bool bDrawShadow,
-        bool bOriginalAscii, bool bPreloadCommon)
+        bool bOriginalAscii, bool bPreloadCommon, const std::vector<std::string>& fallbackFonts)
     {
         this->height = static_cast<int8_t>(iHeight); // 核心字形高度（不含底部边距）
         this->width = iWidth;
@@ -213,6 +213,7 @@ namespace H3FontExtension
         config.margin_bottom = iMarginBottom;
         config.buffer_width = bufferWidth;
         config.buffer_height = effective_height;
+        config.fallback_fonts = fallbackFonts;
 
         auto initRasterizer = [&]() -> bool
         {

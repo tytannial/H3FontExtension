@@ -1386,6 +1386,13 @@ namespace
             "ExtFont = \"微软雅黑\"\n"
             "Height = 12\n"
             "Width = 12\n"
+            "FallbackFonts = []\n"
+            "[[Fonts]]\n"
+            "Name = \"smalfont.fnt\"\n"
+            "ExtFont = \"SimSun\"\n"
+            "Height = 12\n"
+            "Width = 12\n"
+            "FallbackFonts = [\"Arial\", \"MS Gothic\"]\n"
             "[[Fonts]]\n"
             "Name = \"bad.fnt\"\n"
             "Height = 0\n";
@@ -1405,16 +1412,26 @@ namespace
         CHECK(cfg.codePage == 950);
         CHECK(cfg.boxWidthMin == 300);
         CHECK(cfg.boxWidthMax == 800);
-        CHECK(cfg.fonts.size() == 2); // Height=0 的条目被跳过
+        CHECK(cfg.fonts.size() == 3); // Height=0 的条目被跳过
         CHECK(cfg.namedColors.size() == 2);
 
-        if (cfg.fonts.size() == 2)
+        if (cfg.fonts.size() == 3)
         {
             CHECK(cfg.fonts[0].name == "medfont.fnt"); // 字体名小写化
             CHECK(cfg.fonts[0].preloadCommon);
             CHECK(cfg.fonts[0].originalAscii);         // 未配置项的默认值
+            CHECK(!cfg.fonts[0].fallbackFonts.empty()); // 未配置 FallbackFonts 使用默认回退链
+            CHECK(cfg.fonts[0].fallbackFonts.front() == "Microsoft YaHei");
             CHECK(cfg.fonts[1].name == "tiny.fnt");
             CHECK(cfg.fonts[1].face == "微软雅黑");   // 中文字体名按 UTF-8 原样保留
+            CHECK(cfg.fonts[1].fallbackFonts.empty()); // 显式空数组关闭回退
+            CHECK(cfg.fonts[2].name == "smalfont.fnt");
+            CHECK(cfg.fonts[2].fallbackFonts.size() == 2);
+            if (cfg.fonts[2].fallbackFonts.size() == 2)
+            {
+                CHECK(cfg.fonts[2].fallbackFonts[0] == "Arial");
+                CHECK(cfg.fonts[2].fallbackFonts[1] == "MS Gothic");
+            }
         }
 
         bool foundRed = false;
@@ -1596,6 +1613,55 @@ namespace
     }
 
     /**
+     * @brief 字体缺字回退链：主字体（Arial）无汉字时，由回退字体（SimSun）渲染与测量
+     */
+    void testGlyphFallback()
+    {
+        if (!fontFamilyInstalled(L"Arial") || !fontFamilyInstalled(L"SimSun"))
+        {
+            std::printf("SKIP: 未安装 Arial/SimSun，跳过字体回退测试\n");
+            return;
+        }
+
+        glyphRasterizerConfig config;
+        config.font_name = "Arial";
+        config.height_px = 16;
+        config.bold = false;
+        config.anti_alias = true;
+        config.margin_left = 0;
+        config.margin_right = 0;
+        config.margin_bottom = 0;
+        config.buffer_width = 16;
+        config.buffer_height = 16;
+        config.fallback_fonts = { "SimSun" };
+
+        auto dwrite = createDWriteGlyphRasterizer();
+        if (dwrite && dwrite->Initialize(config))
+        {
+            std::vector<uint8_t> alpha(16 * 16, 0);
+            CHECK(dwrite->RenderGlyph(L'\u4E2D', alpha.data()));
+            bool nonEmpty = false;
+            for (uint8_t value : alpha)
+                nonEmpty = nonEmpty || value != 0;
+            CHECK(nonEmpty);
+            CHECK(dwrite->GetAdvanceWidth(L'\u4E2D') > 0);
+        }
+
+        auto gdi = createGdiGlyphRasterizer();
+        CHECK(gdi && gdi->Initialize(config));
+        if (gdi)
+        {
+            std::vector<uint8_t> alpha(16 * 16, 0);
+            CHECK(gdi->RenderGlyph(L'\u4E2D', alpha.data()));
+            bool nonEmpty = false;
+            for (uint8_t value : alpha)
+                nonEmpty = nonEmpty || value != 0;
+            CHECK(nonEmpty);
+            CHECK(gdi->GetAdvanceWidth(L'\u4E2D') > 0);
+        }
+    }
+
+    /**
      * @brief extFont 自动行高：ascent+descent > em 的字体（微软雅黑）不再被裁剪
      *
      * 按 Height=16 加载微软雅黑时，有效字形高度应自动扩展到 GDI 行高 21px；
@@ -1748,6 +1814,7 @@ int main()
     testConfigMissingFile();
     testUtf8FontNames();
     testGlyphRasterizer();
+    testGlyphFallback();
     testExtFontAutoHeight();
     testExtFontPreload();
 

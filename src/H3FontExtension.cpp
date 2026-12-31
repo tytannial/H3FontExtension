@@ -232,7 +232,8 @@ namespace H3FontExtension
                 font.lineSpacing,
                 font.drawShadow,
                 font.originalAscii,
-                font.preloadCommon);
+                font.preloadCommon,
+                font.fallbackFonts);
             if (!loaded.IsLoaded())
             {
                 logError("字体 %s 扩展字库加载失败（系统字体 %s），该条目已跳过",
