@@ -50,6 +50,34 @@ namespace H3FontExtension
         return rb | (g << 8);
     }
 
+    /**
+     * @brief 16 位 RGB565 的 alpha 混合（R/B 双通道并行）
+     *
+     * 先把 5/6/5 位通道展开为与原实现一致的 8 位值（<<3 / <<2 / <<3），
+     * 再复用与 32 位路径相同的 16 位双通道 div255 计算，最后压回 RGB565。
+     */
+    static inline uint16_t blendRgb16(uint16_t fgColor, uint16_t bgColor, uint8_t alpha)
+    {
+        const uint32_t inv = 255u - alpha;
+        const uint32_t fgR = ((fgColor >> 11) & 0x1F) << 3;
+        const uint32_t fgG = ((fgColor >> 5) & 0x3F) << 2;
+        const uint32_t fgB = (fgColor & 0x1F) << 3;
+        const uint32_t bgR = ((bgColor >> 11) & 0x1F) << 3;
+        const uint32_t bgG = ((bgColor >> 5) & 0x3F) << 2;
+        const uint32_t bgB = (bgColor & 0x1F) << 3;
+
+        const uint32_t product =
+            ((fgR << 16) | fgB) * alpha + ((bgR << 16) | bgB) * inv;
+        const uint32_t lanes = product + ((product >> 8) & 0x00FF00FFu) + 0x00010001u;
+        const uint32_t rb = (lanes >> 8) & 0x00FF00FFu;
+
+        uint32_t g = fgG * alpha + bgG * inv;
+        g = (g + (g >> 8) + 1u) >> 8;
+        const uint32_t r = (rb >> 16) & 0xFFu;
+        const uint32_t b = rb & 0xFFu;
+        return static_cast<uint16_t>(((r >> 3) << 11) | ((g >> 2) << 5) | (b >> 3));
+    }
+
     /** @brief alpha 混合前景色（Is32=true: RGB888，false: RGB565） */
     template<bool Is32>
     static inline void blendPixel(uint8_t* rowBuf, int col, uint32_t fgColor, uint8_t alpha)
@@ -72,19 +100,7 @@ namespace H3FontExtension
         else
         {
             uint16_t* dst = reinterpret_cast<uint16_t*>(rowBuf) + col;
-            const uint32_t bg = *dst;
-            const uint32_t inv = 255u - alpha;
-            // RGB565 → 8-bit 通道展开 → 混合 → 压回 RGB565
-            const uint32_t br = ((bg >> 11) & 0x1F) << 3;
-            const uint32_t bgg = ((bg >> 5) & 0x3F) << 2;
-            const uint32_t bb = (bg & 0x1F) << 3;
-            const uint32_t fr = ((fgColor >> 11) & 0x1F) << 3;
-            const uint32_t fgg = ((fgColor >> 5) & 0x3F) << 2;
-            const uint32_t fb = (fgColor & 0x1F) << 3;
-            const uint32_t r = div255(fr * alpha + br * inv);
-            const uint32_t g = div255(fgg * alpha + bgg * inv);
-            const uint32_t b = div255(fb * alpha + bb * inv);
-            *dst = static_cast<uint16_t>((r >> 3) << 11 | (g >> 2) << 5 | (b >> 3));
+            *dst = blendRgb16(static_cast<uint16_t>(fgColor), *dst, alpha);
         }
     }
 
@@ -115,18 +131,7 @@ namespace H3FontExtension
             }
 
             uint16_t* dst = reinterpret_cast<uint16_t*>(rowBuf) + col;
-            const uint32_t bg = *dst;
-            const uint32_t inv = 255u - alpha;
-            const uint32_t br = ((bg >> 11) & 0x1F) << 3;
-            const uint32_t bgg = ((bg >> 5) & 0x3F) << 2;
-            const uint32_t bb = (bg & 0x1F) << 3;
-            const uint32_t sr = ((shadowColor >> 11) & 0x1F) << 3;
-            const uint32_t sg = ((shadowColor >> 5) & 0x3F) << 2;
-            const uint32_t sb = (shadowColor & 0x1F) << 3;
-            const uint32_t r = div255(sr * alpha + br * inv);
-            const uint32_t g = div255(sg * alpha + bgg * inv);
-            const uint32_t b = div255(sb * alpha + bb * inv);
-            *dst = static_cast<uint16_t>((r >> 3) << 11 | (g >> 2) << 5 | (b >> 3));
+            *dst = blendRgb16(static_cast<uint16_t>(shadowColor), *dst, alpha);
         }
     }
 
