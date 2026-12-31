@@ -1766,6 +1766,40 @@ namespace
         extFont::InitEncodingTables(936);
     }
 
+    /** @brief 字形 alpha 包围盒头：非空字形有有效 16 位坐标，空白字形为哨兵 */
+    void testGlyphBoundsHeader()
+    {
+        extFont font("SimSun", 16, 16, false, true, 0, 0, 0, 0, false, false, false);
+        CHECK(font.IsLoaded());
+        if (!font.IsLoaded())
+            return;
+
+        const uint8_t* glyph = font.GetGlyphAlpha(L'A');
+        CHECK(glyph != nullptr);
+        if (glyph)
+        {
+            uint32_t lo = 0, hi = 0;
+            std::memcpy(&lo, glyph - extFont::GlyphHeaderBytes, sizeof(lo));
+            std::memcpy(&hi, glyph - 4, sizeof(hi));
+            CHECK(hi != extFont::GlyphBoundsEmpty);
+            const int minX = static_cast<int>(lo & 0xFFFFu);
+            const int minY = static_cast<int>((lo >> 16) & 0xFFFFu);
+            const int maxX = static_cast<int>(hi & 0xFFFFu);
+            const int maxY = static_cast<int>((hi >> 16) & 0xFFFFu);
+            CHECK(minX <= maxX && maxX < font.glyph_width);
+            CHECK(minY <= maxY && maxY < font.EffectiveHeight());
+        }
+
+        const uint8_t* space = font.GetGlyphAlpha(L' ');
+        CHECK(space != nullptr);
+        if (space)
+        {
+            uint32_t hi = 0;
+            std::memcpy(&hi, space - 4, sizeof(hi));
+            CHECK(hi == extFont::GlyphBoundsEmpty);
+        }
+    }
+
 } // namespace
 
 int main()
@@ -1817,6 +1851,7 @@ int main()
     testGlyphFallback();
     testExtFontAutoHeight();
     testExtFontPreload();
+    testGlyphBoundsHeader();
 
     std::printf("H3CNTests: %d checks, %d failures\n", gChecks, gFailures);
     return (gFailures == 0) ? 0 : 1;

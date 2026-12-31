@@ -41,6 +41,11 @@ namespace H3FontExtension
     class extFont
     {
     public:
+        /** @brief 字形池中每个字形前的包围盒头字节数（minX/minY/maxX/maxY 各 16 位） */
+        static constexpr std::size_t GlyphHeaderBytes = 8;
+        /** @brief 空字形（alpha 全零）包围盒哨兵（max 字段为 0xFFFF） */
+        static constexpr uint32_t GlyphBoundsEmpty = 0xFFFFFFFFu;
+
         // ---- 字体度量（配置，绘制逻辑直接读取） ----
         int8_t height = 0;           ///< 字形渲染高度（em 像素）
         int    width = 0;            ///< 字形渲染宽度（像素，不含边距）
@@ -207,8 +212,8 @@ namespace H3FontExtension
             void Init(std::size_t glyphBytes) { glyph_bytes = glyphBytes; }
 
             /**
-             * @brief 分配 count 个连续字形块
-             * @return 首块指针；参数无效或内存耗尽返回 nullptr
+             * @brief 分配 count 个连续字形块（首块前预留 GlyphHeaderBytes 字节包围盒头）
+             * @return 字形数据起始指针（跳过包围盒头）；参数无效或内存耗尽返回 nullptr
              */
             uint8_t* Allocate(std::size_t count = 1);
 

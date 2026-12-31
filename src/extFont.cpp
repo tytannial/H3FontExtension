@@ -161,7 +161,9 @@ namespace H3FontExtension
         if (glyph_bytes == 0 || count == 0)
             return nullptr;
 
-        const std::size_t needed = glyph_bytes * count;
+        // 对齐后预留 8 字节包围盒头：minX/minY/maxX/maxY（各 16 位）
+        used = (used + 3u) & ~static_cast<std::size_t>(3u);
+        const std::size_t needed = GlyphHeaderBytes + glyph_bytes * count;
         if (chunks.empty() || used + needed > ChunkBytes)
         {
             const std::size_t bytes = (needed > ChunkBytes) ? needed : ChunkBytes;
@@ -169,9 +171,9 @@ namespace H3FontExtension
             used = 0;
         }
 
-        uint8_t* result = chunks.back().get() + used;
+        uint8_t* base = chunks.back().get() + used;
         used += needed;
-        return result;
+        return base + GlyphHeaderBytes;
     }
 
     extFont::extFont(const char* lpFileName, int iHeight, int iWidth, bool bBold, bool bAntiAlias,
@@ -384,6 +386,36 @@ namespace H3FontExtension
             slot = kGlyphUnavailable;
             return nullptr;
         }
+
+        // 预计算非零 alpha 的包围盒（空字形标记为 GlyphBoundsEmpty），绘制时跳过空白区
+        int minX = glyph_width;
+        int minY = EffectiveHeight();
+        int maxX = -1;
+        int maxY = -1;
+        for (int y = 0; y < EffectiveHeight(); ++y)
+        {
+            const uint8_t* row = glyph + static_cast<std::size_t>(y) * glyph_width;
+            for (int x = 0; x < glyph_width; ++x)
+            {
+                if (row[x] == 0)
+                    continue;
+                if (x < minX) minX = x;
+                if (x > maxX) maxX = x;
+                if (y < minY) minY = y;
+                if (y > maxY) maxY = y;
+            }
+        }
+        uint32_t lo = GlyphBoundsEmpty;
+        uint32_t hi = GlyphBoundsEmpty;
+        if (maxX >= 0 && maxY >= 0)
+        {
+            lo = (static_cast<uint32_t>(minX) & 0xFFFFu)
+                | ((static_cast<uint32_t>(minY) & 0xFFFFu) << 16);
+            hi = (static_cast<uint32_t>(maxX) & 0xFFFFu)
+                | ((static_cast<uint32_t>(maxY) & 0xFFFFu) << 16);
+        }
+        std::memcpy(glyph - GlyphHeaderBytes, &lo, sizeof(lo));
+        std::memcpy(glyph - 4, &hi, sizeof(hi));
 
         slot = glyph;
         return slot;

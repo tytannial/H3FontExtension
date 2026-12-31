@@ -284,22 +284,31 @@ namespace H3FontExtension
     {
         auto cFont = pFont->ext_data;
         const int glyphW = cFont->glyph_width;
-        const int glyphH = cFont->EffectiveHeight(); // 含底部扩展空间
         const int pcxW = pOutputPcx->Width;
         const int pcxH = pOutputPcx->Height;
 
-        // ---- 按目标位图边界裁剪（GetRow 无边界检查，越界会破坏内存）----
-        int colStart = 0, colEnd = glyphW;
+        // 读取字形池中的 alpha 包围盒头，跳过字形四周的透明空白
+        uint32_t boundsLo = 0;
+        uint32_t boundsHi = 0;
+        std::memcpy(&boundsLo, glyph - extFont::GlyphHeaderBytes, sizeof(boundsLo));
+        std::memcpy(&boundsHi, glyph - 4, sizeof(boundsHi));
+        if (boundsHi == extFont::GlyphBoundsEmpty)
+            return false; // 空白字形（如空格）
+
+        // ---- 按字形包围盒 + 目标位图边界裁剪（GetRow 无边界检查，越界会破坏内存）----
+        int colStart = static_cast<int>(boundsLo & 0xFFFFu);
+        int rowStart = static_cast<int>((boundsLo >> 16) & 0xFFFFu);
+        int colEnd = static_cast<int>(boundsHi & 0xFFFFu) + 1;
+        int rowEnd = static_cast<int>((boundsHi >> 16) & 0xFFFFu) + 1;
         if (iX < 0)
-            colStart = -iX;
+            colStart = std::max(colStart, -iX);
         if (iX + colEnd > pcxW)
             colEnd = pcxW - iX;
         if (colStart >= colEnd)
             return false;
 
-        int rowStart = 0, rowEnd = glyphH;
         if (iY < 0)
-            rowStart = -iY;
+            rowStart = std::max(rowStart, -iY);
         if (iY + rowEnd > pcxH)
             rowEnd = pcxH - iY;
         if (rowStart >= rowEnd)
